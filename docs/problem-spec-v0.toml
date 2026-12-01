@@ -1,0 +1,50 @@
+schema_version = "0.1"
+
+[problem]
+id = "circle_packing_unit_square_n26"
+domain = "geometry.packing"
+summary = "Pack 26 disjoint circles in [0, 1]^2 maximizing sum of radii."
+license = "CC-BY-4.0"
+source_repo = "https://github.com/algorithmicsuperintelligence/openevolve"
+source_commit = "HEAD"
+
+[candidate]
+language = "python"
+entrypoint = "solve"
+seed_file = "seed.py"
+mutable_regions = ["EVOLVE-BLOCK"]
+output_schema = "schemas/packing.json"
+
+[evaluator]
+host_module = "evaluator_host.py"
+recomputes_score = true
+objective = "maximize"
+primary_metric = "sum_radii"
+reject_non_finite = true
+
+[sandbox]
+mode = "auto"
+network = "deny"
+env_allowlist = []
+filesystem = "readonly"
+timeout_seconds = 20
+memory_mb = 2048
+ipc = "json_or_npz_no_pickle"
+
+[certification]
+required = true
+certifiers = ["interval_packing_v1"]
+exact_tolerance = 0.0
+auto_repair_ulps = 0
+
+[budget]
+max_llm_cost_usd = 1.00
+max_iterations = 100
+seeds = [0, 1, 2]
+track_tokens_by_role = true
+
+[adapters]
+openevolve = "adapters/openevolve.py"
+shinkaevolve = "adapters/shinka.py"
+llm4ad = "adapters/llm4ad.py"
+alphaevolve_cloud = "adapters/alphaevolve.py"

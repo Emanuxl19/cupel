@@ -1,0 +1,79 @@
+"""CLI entrypoint for CUPEL."""
+
+from __future__ import annotations
+
+import argparse
+import json
+import sys
+from pathlib import Path
+
+from cupel.corpus_runner import scan_corpus
+from cupel.models import AuditReport
+from cupel.static_audit import audit_file
+
+
+def _print_report_text(report: AuditReport) -> None:
+    header = f"CUPEL L1 Audit: {report.target}"
+    if report.target_id:
+        header = f"[{report.target_id}] {header}"
+    print(header)
+    if report.parse_error:
+        print(f"  ERROR: {report.parse_error}")
+        return
+    if not report.findings:
+        print("  OK: no L1 findings detected.")
+        return
+    for f in report.findings:
+        loc = f"L{f.line}" + (f" ({f.function})" if f.function else "")
+        print(f"  [{f.severity.value:<8}] {f.rule_id:<24} {loc}: {f.message}")
+        if f.evidence:
+            print(f"             code: {f.evidence}")
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(
+        prog="cupel",
+        description="CUPEL — local-first evaluator auditing and certification.",
+    )
+    sub = parser.add_subparsers(dest="command", required=True)
+
+    p_audit = sub.add_parser("audit", help="Run L1 static audit on a Python evaluator or notebook.")
+    p_audit.add_argument("path", type=Path, help="Path to evaluator (.py or .ipynb)")
+    p_audit.add_argument("--format", choices=["text", "json"], default="text")
+
+    p_scan = sub.add_parser("scan-corpus", help="Fetch and audit a corpus manifest via `gh api`.")
+    p_scan.add_argument("manifest", type=Path, help="Path to corpus manifest JSON")
+    p_scan.add_argument("--cache-dir", type=Path, default=Path(".cupel_cache"))
+    p_scan.add_argument("--refresh", action="store_true")
+    p_scan.add_argument("--out-json", type=Path, default=None)
+
+    args = parser.parse_args(argv)
+
+    if args.command == "audit":
+        rep = audit_file(args.path)
+        if args.format == "json":
+            print(json.dumps(rep.to_dict(), indent=2, ensure_ascii=False))
+        else:
+            _print_report_text(rep)
+        return 0
+
+    if args.command == "scan-corpus":
+        reports, summary = scan_corpus(args.manifest, args.cache_dir, refresh=args.refresh)
+        payload = {
+            "summary": summary,
+            "reports": [r.to_dict() for r in reports],
+        }
+        if args.out_json:
+            args.out_json.parent.mkdir(parents=True, exist_ok=True)
+            args.out_json.write_text(
+                json.dumps(payload, indent=2, ensure_ascii=False),
+                encoding="utf-8",
+            )
+        print(json.dumps(summary, indent=2, ensure_ascii=False))
+        return 0
+
+    return 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())

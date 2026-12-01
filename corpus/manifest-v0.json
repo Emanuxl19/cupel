@@ -1,0 +1,58 @@
+{
+  "manifest_version": "0.1",
+  "created_at": "2026-12-01",
+  "description": "Closed pre-registered corpus of 45 public continuous-score evaluators across 7 ecosystems for CUPEL 30-day validation.",
+  "evaluators": [
+    {"id": "OE-01", "ecosystem": "OpenEvolve", "repo": "algorithmicsuperintelligence/openevolve", "path": "examples/circle_packing/evaluator.py", "domain": "geometry.packing"},
+    {"id": "OE-02", "ecosystem": "OpenEvolve", "repo": "algorithmicsuperintelligence/openevolve", "path": "examples/alphaevolve_math_problems/circle_packing_rect/evaluator.py", "domain": "geometry.packing"},
+    {"id": "OE-03", "ecosystem": "OpenEvolve", "repo": "algorithmicsuperintelligence/openevolve", "path": "examples/alphaevolve_math_problems/hexagon_packing/11/evaluator.py", "domain": "geometry.packing"},
+    {"id": "OE-04", "ecosystem": "OpenEvolve", "repo": "algorithmicsuperintelligence/openevolve", "path": "examples/alphaevolve_math_problems/heilbronn_triangle/evaluator.py", "domain": "geometry.extremal"},
+    {"id": "OE-05", "ecosystem": "OpenEvolve", "repo": "algorithmicsuperintelligence/openevolve", "path": "examples/alphaevolve_math_problems/first_autocorr_ineq/evaluator.py", "domain": "analysis.inequality"},
+    {"id": "OE-06", "ecosystem": "OpenEvolve", "repo": "algorithmicsuperintelligence/openevolve", "path": "examples/alphaevolve_math_problems/erdos_min_overlap/evaluator.py", "domain": "combinatorics.analysis"},
+    {"id": "OE-07", "ecosystem": "OpenEvolve", "repo": "algorithmicsuperintelligence/openevolve", "path": "examples/alphaevolve_math_problems/kissing_number/evaluator.py", "domain": "geometry.discrete"},
+    {"id": "OE-08", "ecosystem": "OpenEvolve", "repo": "algorithmicsuperintelligence/openevolve", "path": "examples/function_minimization/evaluator.py", "domain": "optimization.continuous"},
+    {"id": "OE-09", "ecosystem": "OpenEvolve", "repo": "algorithmicsuperintelligence/openevolve", "path": "examples/signal_processing/evaluator.py", "domain": "dsp.numerical"},
+    {"id": "OE-10", "ecosystem": "OpenEvolve", "repo": "algorithmicsuperintelligence/openevolve", "path": "examples/tsp_tour_minimization/evaluator.py", "domain": "combinatorics.tsp"},
+
+    {"id": "AE-01", "ecosystem": "AlphaEvolveCloud", "repo": "Google-Cloud-AI/alphaevolve-on-googlecloud", "path": "examples/circle_packing/src/evaluate.py", "domain": "geometry.packing"},
+    {"id": "AE-02", "ecosystem": "AlphaEvolveCloud", "repo": "Google-Cloud-AI/alphaevolve-on-googlecloud", "path": "examples/adaptive_sort/evaluator.py", "domain": "algorithms.performance"},
+    {"id": "AE-03", "ecosystem": "AlphaEvolveCloud", "repo": "Google-Cloud-AI/alphaevolve-on-googlecloud", "path": "examples/adaptive_sort_cpp/evaluator.py", "domain": "algorithms.performance"},
+    {"id": "AE-04", "ecosystem": "AlphaEvolveCloud", "repo": "Google-Cloud-AI/alphaevolve-on-googlecloud", "path": "examples/signal_processing/src/evaluate.py", "domain": "dsp.numerical"},
+    {"id": "AE-05", "ecosystem": "AlphaEvolveCloud", "repo": "Google-Cloud-AI/alphaevolve-on-googlecloud", "path": "examples/tsp/src/evaluate.py", "domain": "combinatorics.tsp"},
+
+    {"id": "SH-01", "ecosystem": "ShinkaEvolve", "repo": "SakanaAI/ShinkaEvolve", "path": "examples/circle_packing/evaluate.py", "domain": "geometry.packing"},
+    {"id": "SH-02", "ecosystem": "ShinkaEvolve", "repo": "SakanaAI/ShinkaEvolve", "path": "examples/game_2048/evaluate.py", "domain": "heuristics.game"},
+    {"id": "SH-03", "ecosystem": "ShinkaEvolve", "repo": "SakanaAI/ShinkaEvolve", "path": "examples/sine_approx_headless/evaluate.py", "domain": "numerical.approximation"},
+    {"id": "SH-04", "ecosystem": "ShinkaEvolve", "repo": "SakanaAI/ShinkaEvolve", "path": "examples/go_collatz_steps/evaluate.py", "domain": "number_theory"},
+    {"id": "SH-05", "ecosystem": "ShinkaEvolve", "repo": "SakanaAI/ShinkaEvolve", "path": "examples/julia_prime_counting/evaluate.py", "domain": "number_theory"},
+    {"id": "SH-06", "ecosystem": "ShinkaEvolve", "repo": "SakanaAI/ShinkaEvolve", "path": "examples/fortran_heat_diffusion/evaluate.py", "domain": "scientific.simulation"},
+
+    {"id": "AD-01", "ecosystem": "UCB-ADRS", "repo": "UCB-ADRS/ADRS", "path": "openevolve/examples/ADRS/eplb/evaluator.py", "domain": "systems.moe_lb"},
+    {"id": "AD-02", "ecosystem": "UCB-ADRS", "repo": "UCB-ADRS/ADRS", "path": "openevolve/examples/ADRS/cloudcast/evaluator.py", "domain": "systems.multicloud"},
+    {"id": "AD-03", "ecosystem": "UCB-ADRS", "repo": "UCB-ADRS/ADRS", "path": "openevolve/examples/ADRS/prism/evaluator.py", "domain": "systems.serving"},
+    {"id": "AD-04", "ecosystem": "UCB-ADRS", "repo": "UCB-ADRS/ADRS", "path": "openevolve/examples/ADRS/cant-be-late/evaluator.py", "domain": "systems.scheduling"},
+    {"id": "AD-05", "ecosystem": "UCB-ADRS", "repo": "UCB-ADRS/ADRS", "path": "openevolve/examples/ADRS/llm_sql/evaluator.py", "domain": "systems.sql"},
+    {"id": "AD-06", "ecosystem": "UCB-ADRS", "repo": "UCB-ADRS/ADRS", "path": "openevolve/examples/ADRS/txn_scheduling/evaluator.py", "domain": "systems.txn"},
+    {"id": "AD-07", "ecosystem": "UCB-ADRS", "repo": "UCB-ADRS/ADRS", "path": "openevolve/examples/ADRS/sparse_attention/evaluator.py", "domain": "systems.attention"},
+
+    {"id": "L4-01", "ecosystem": "LLM4AD", "repo": "Optima-CityU/LLM4AD", "path": "llm4ad/task/optimization/bp_1d_construct/evaluation.py", "domain": "combinatorics.bin_packing"},
+    {"id": "L4-02", "ecosystem": "LLM4AD", "repo": "Optima-CityU/LLM4AD", "path": "llm4ad/task/optimization/online_bin_packing/evaluation.py", "domain": "combinatorics.bin_packing"},
+    {"id": "L4-03", "ecosystem": "LLM4AD", "repo": "Optima-CityU/LLM4AD", "path": "llm4ad/task/optimization/tsp_construct/evaluation.py", "domain": "combinatorics.tsp"},
+    {"id": "L4-04", "ecosystem": "LLM4AD", "repo": "Optima-CityU/LLM4AD", "path": "llm4ad/task/optimization/admissible_set/evaluation.py", "domain": "combinatorics.extremal"},
+    {"id": "L4-05", "ecosystem": "LLM4AD", "repo": "Optima-CityU/LLM4AD", "path": "llm4ad/task/optimization/co_bench/packing_unequal_circles_co_bench/evaluation.py", "domain": "geometry.packing"},
+    {"id": "L4-06", "ecosystem": "LLM4AD", "repo": "Optima-CityU/LLM4AD", "path": "llm4ad/task/science_discovery/oscillator1/evaluation.py", "domain": "science.symbolic"},
+    {"id": "L4-07", "ecosystem": "LLM4AD", "repo": "Optima-CityU/LLM4AD", "path": "llm4ad/task/machine_learning/pendulum/evaluation.py", "domain": "control.rl"},
+
+    {"id": "AT-01", "ecosystem": "AlgoTune", "repo": "oripress/AlgoTune", "path": "AlgoTuneTasks/affine_transform_2d/affine_transform_2d.py", "domain": "numerical.image"},
+    {"id": "AT-02", "ecosystem": "AlgoTune", "repo": "oripress/AlgoTune", "path": "AlgoTuneTasks/convolve2d_full_fill/convolve2d_full_fill.py", "domain": "dsp.convolution"},
+    {"id": "AT-03", "ecosystem": "AlgoTune", "repo": "oripress/AlgoTune", "path": "AlgoTuneTasks/cholesky_factorization/cholesky_factorization.py", "domain": "numerical.linalg"},
+    {"id": "AT-04", "ecosystem": "AlgoTune", "repo": "oripress/AlgoTune", "path": "AlgoTuneTasks/dijkstra_from_indices/dijkstra_from_indices.py", "domain": "graphs.shortest_path"},
+    {"id": "AT-05", "ecosystem": "AlgoTune", "repo": "oripress/AlgoTune", "path": "AlgoTuneTasks/convex_hull/convex_hull.py", "domain": "geometry.computational"},
+
+    {"id": "TA-01", "ecosystem": "TaoDeepMind", "repo": "google-deepmind/alphaevolve_repository_of_problems", "path": "experiments/packing_circles_max_sum_of_radii/packing_circles_max_sum_of_radii.ipynb", "domain": "geometry.packing"},
+    {"id": "TA-02", "ecosystem": "TaoDeepMind", "repo": "google-deepmind/alphaevolve_repository_of_problems", "path": "experiments/squares_in_square/squares_in_square.ipynb", "domain": "geometry.packing"},
+    {"id": "TA-03", "ecosystem": "TaoDeepMind", "repo": "google-deepmind/alphaevolve_repository_of_problems", "path": "experiments/tammes_problem/tammes_problem.ipynb", "domain": "geometry.sphere"},
+    {"id": "TA-04", "ecosystem": "TaoDeepMind", "repo": "google-deepmind/alphaevolve_repository_of_problems", "path": "experiments/packing_unit_cubes/packing_unit_cubes.ipynb", "domain": "geometry.packing3d"},
+    {"id": "TA-05", "ecosystem": "TaoDeepMind", "repo": "google-deepmind/alphaevolve_repository_of_problems", "path": "experiments/autocorrelation_problems/autocorrelation_problems.ipynb", "domain": "analysis.inequality"}
+  ]
+}
