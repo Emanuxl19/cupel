@@ -34,6 +34,7 @@ FORBIDDEN_STATIC_IMPORTS = {
     "importlib",
     "pickle",
     "dill",
+    "marshal",
     "ctypes",
 }
 FORBIDDEN_MODELS_IMPORTS = FORBIDDEN_STATIC_IMPORTS | {"ast", "os", "sys", "shutil", "tempfile"}
@@ -180,6 +181,27 @@ class TestCupelArchitecture(unittest.TestCase):
             calls & FORBIDDEN_EXEC_CALLS,
             set(),
             f"cupel.runner host must never call dynamic execution primitives: {calls & FORBIDDEN_EXEC_CALLS}",
+        )
+
+    def test_spec_loader_trust_boundary(self) -> None:
+        spec_path = SRC_ROOT / "spec_loader.py"
+        self.assertTrue(spec_path.exists(), "cupel.spec_loader must exist in src/cupel/")
+        external, internal = _parse_imports(spec_path)
+        self.assertEqual(
+            internal,
+            set(),
+            f"cupel.spec_loader must remain a pure zero-internal-dep module, got: {internal}",
+        )
+        self.assertEqual(
+            external & FORBIDDEN_STATIC_IMPORTS,
+            set(),
+            f"cupel.spec_loader violates static trust boundary: {external & FORBIDDEN_STATIC_IMPORTS}",
+        )
+        calls = _find_direct_calls(spec_path)
+        self.assertEqual(
+            calls & FORBIDDEN_EXEC_CALLS,
+            set(),
+            f"cupel.spec_loader must never call dynamic execution primitives: {calls & FORBIDDEN_EXEC_CALLS}",
         )
 
     def test_non_cli_modules_do_not_import_cli(self) -> None:

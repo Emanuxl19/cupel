@@ -8,8 +8,8 @@
 #>
 [CmdletBinding()]
 param(
-    [double]$MinLineCoverage = 81.0,
-    [double]$MinBranchCoverage = 72.0,
+    [double]$MinLineCoverage = 85.0,
+    [double]$MinBranchCoverage = 76.0,
     [switch]$SkipFormatCheck
 )
 
@@ -84,11 +84,13 @@ if line_pct < min_line or branch_pct < min_branch:
     $covCheck | uv run --no-project --python 3.13 python - $MinLineCoverage $MinBranchCoverage
 }
 
-# G4: Formal regression + synthetic holdout benchmarks
-Invoke-Gate "G4 - CUPEL Formal Benchmarks (regression-v0 + synthetic holdout-v0)" {
+# G4: Formal regression + synthetic holdout benchmarks + reference problem.toml validation
+Invoke-Gate "G4 - CUPEL Formal Benchmarks & Spec Validation" {
     uv run --no-project --python 3.13 python -m cupel.cli benchmark corpus/regression-v0.json
     if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
     uv run --no-project --python 3.13 python -m cupel.cli benchmark corpus/holdout-v0.json
+    if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+    uv run --no-project --python 3.13 python -m cupel.cli validate-spec docs/problem-spec-v0.toml
 }
 
 Write-Host ""

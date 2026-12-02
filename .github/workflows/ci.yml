@@ -31,6 +31,7 @@ jobs:
           PYTHONPATH: src
         run: |
           python -m cupel.cli audit tests/test_static_audit.py --format json > /dev/null
+          python -m cupel.cli validate-spec docs/problem-spec-v0.toml
           python -m cupel.cli benchmark corpus/regression-v0.json
           python -m cupel.cli benchmark corpus/holdout-v0.json
           python - <<'PY'

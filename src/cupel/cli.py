@@ -13,6 +13,7 @@ from cupel.dynamic_audit import run_priority1_suite
 from cupel.metrics import evaluate_benchmark
 from cupel.models import AuditReport, Severity
 from cupel.runner import reject_json_constant, run_candidate_isolated
+from cupel.spec_loader import load_and_validate_spec
 from cupel.static_audit import audit_file
 
 
@@ -84,9 +85,12 @@ def main(argv: list[str] | None = None) -> int:
         help="Execute an untrusted candidate in a hardened JSON-only isolated subprocess.",
     )
     p_run.add_argument("path", type=Path, help="Path to candidate Python file")
-    p_run.add_argument("--entrypoint", default="evaluate", help="Callable entrypoint name")
+    p_run.add_argument("--spec", type=Path, default=None, help="Optional problem.toml contract to enforce")
+    p_run.add_argument(
+        "--entrypoint", default=None, help="Callable entrypoint name (default: spec or 'evaluate')"
+    )
     p_run.add_argument("--args-json", default=None, help="Optional JSON argument payload")
-    p_run.add_argument("--timeout", type=float, default=10.0, help="Wall-clock timeout in seconds")
+    p_run.add_argument("--timeout", type=float, default=None, help="Wall-clock timeout in seconds")
     p_run.add_argument("--max-bytes", type=int, default=1_048_576, help="Max IPC JSON payload bytes")
     p_run.add_argument(
         "--require-key",
@@ -95,6 +99,13 @@ def main(argv: list[str] | None = None) -> int:
         help="Required finite numeric score key in returned dict (repeatable)",
     )
     p_run.add_argument("--format", choices=["text", "json"], default="text")
+
+    p_spec = sub.add_parser(
+        "validate-spec",
+        help="Validate a declarative problem.toml contract against CUPEL security invariants.",
+    )
+    p_spec.add_argument("path", type=Path, help="Path to problem.toml")
+    p_spec.add_argument("--format", choices=["text", "json"], default="text")
 
     args = parser.parse_args(argv)
 
@@ -223,6 +234,64 @@ def main(argv: list[str] | None = None) -> int:
         return 0
 
     if args.command == "run-isolated":
+        entrypoint = args.entrypoint or "evaluate"
+        timeout_sec = args.timeout if args.timeout is not None else 10.0
+        req_keys = list(args.require_key)
+
+        def _reject_run(reason: str, extra: dict[str, object] | None = None) -> int:
+            payload: dict[str, object] = {
+                "ok": False,
+                "candidate_path": str(args.path),
+                "entrypoint": entrypoint,
+                "output": None,
+                "rejection_reason": reason,
+            }
+            if extra:
+                payload.update(extra)
+            if args.format == "json":
+                print(json.dumps(payload, indent=2, ensure_ascii=False, allow_nan=False))
+            else:
+                print(f"CUPEL Isolated Runner: REJECTED ({reason})")
+            return 1
+
+        if args.spec is not None:
+            spec_rep = load_and_validate_spec(args.spec)
+            if not spec_rep.valid or spec_rep.spec is None:
+                return _reject_run(
+                    f"invalid_spec: {len(spec_rep.issues)} issue(s)",
+                    {"spec_issues": spec_rep.to_dict()["issues"]},
+                )
+            spec = spec_rep.spec
+            if spec.language.lower() != "python":
+                return _reject_run(
+                    f"unsupported_spec_policy: isolated runner only supports python candidates, got {spec.language!r}"
+                )
+            if spec.ipc not in {"json", "json_or_npz_no_pickle"}:
+                return _reject_run(
+                    f"unsupported_spec_policy: isolated runner requires JSON-compatible IPC, got {spec.ipc!r}"
+                )
+            if spec.sandbox_mode not in {"auto", "subprocess"}:
+                return _reject_run(
+                    f"unsupported_spec_policy: isolated runner cannot satisfy sandbox.mode={spec.sandbox_mode!r} without silent downgrade"
+                )
+            if spec.env_allowlist:
+                return _reject_run(
+                    "unsupported_spec_policy: isolated runner strips environment unconditionally and cannot honor non-empty sandbox.env_allowlist"
+                )
+            if args.entrypoint is not None and args.entrypoint != spec.entrypoint:
+                return _reject_run(
+                    f"spec_policy_violation: --entrypoint {args.entrypoint!r} conflicts with spec candidate.entrypoint {spec.entrypoint!r}"
+                )
+            entrypoint = spec.entrypoint
+            if args.timeout is None:
+                timeout_sec = spec.timeout_seconds
+            elif args.timeout > spec.timeout_seconds:
+                return _reject_run(
+                    f"spec_policy_violation: --timeout ({args.timeout}s) exceeds spec sandbox.timeout_seconds ({spec.timeout_seconds}s)"
+                )
+            if spec.primary_metric not in req_keys:
+                req_keys.insert(0, spec.primary_metric)
+
         try:
             args_payload = (
                 json.loads(args.args_json, parse_constant=reject_json_constant)
@@ -231,25 +300,14 @@ def main(argv: list[str] | None = None) -> int:
             )
             run_rep = run_candidate_isolated(
                 args.path,
-                entrypoint=args.entrypoint,
+                entrypoint=entrypoint,
                 args_payload=args_payload,
-                timeout_seconds=args.timeout,
+                timeout_seconds=timeout_sec,
                 max_output_bytes=args.max_bytes,
-                required_score_keys=tuple(args.require_key),
+                required_score_keys=tuple(req_keys),
             )
         except (ValueError, RecursionError, FileNotFoundError, OSError) as exc:
-            err_payload = {
-                "ok": False,
-                "candidate_path": str(args.path),
-                "entrypoint": args.entrypoint,
-                "output": None,
-                "rejection_reason": f"invalid_input: {exc}",
-            }
-            if args.format == "json":
-                print(json.dumps(err_payload, indent=2, ensure_ascii=False, allow_nan=False))
-            else:
-                print(f"CUPEL Isolated Runner: REJECTED ({err_payload['rejection_reason']})")
-            return 1
+            return _reject_run(f"invalid_input: {exc}")
 
         if args.format == "json":
             print(json.dumps(run_rep.to_dict(), indent=2, ensure_ascii=False, allow_nan=False))
@@ -262,6 +320,17 @@ def main(argv: list[str] | None = None) -> int:
             if run_rep.ok:
                 print(f"  output: {json.dumps(run_rep.output, ensure_ascii=False, allow_nan=False)}")
         return 0 if run_rep.ok else 1
+
+    if args.command == "validate-spec":
+        spec_rep = load_and_validate_spec(args.path)
+        if args.format == "json":
+            print(json.dumps(spec_rep.to_dict(), indent=2, ensure_ascii=False, allow_nan=False))
+        else:
+            status = "VALID" if spec_rep.valid else f"INVALID ({len(spec_rep.issues)} issues)"
+            print(f"CUPEL Spec Validation: {status} | {spec_rep.path}")
+            for issue in spec_rep.issues:
+                print(f"  [{issue.severity:<8}] {issue.code:<24} {issue.field}: {issue.message}")
+        return 0 if spec_rep.valid else 1
 
     return 1
 

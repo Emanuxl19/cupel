@@ -2,7 +2,7 @@
 
 **CUPEL** (*Continuous-score Unified Program Evaluation Layer*) is an open, engine-neutral, **local-first** auditing and certification toolkit for evaluators used in LLM-driven program discovery (OpenEvolve, ShinkaEvolve, LLM4AD, ADRS, AlphaEvolve Cloud, AlgoTune).
 
-> **Status:** Early validation (`v0.3.0.dev0`). Shipping Layer 1 (deterministic static AST/taint auditor), Layer 2 (isolated subprocess sandbox & dynamic PoCs), Layer 3 (exact rational & interval-arithmetic certifier), and formal regression benchmarking — all with zero external runtime dependencies.
+> **Status:** Early validation (`v0.3.0.dev0`). Shipping Layer 1 (deterministic static AST/taint auditor), Layer 2 (hardened JSON-only isolated runner & dynamic PoCs), Layer 3 (exact rational & interval-arithmetic certifier), declarative `problem.toml` security validation, and formal regression/holdout benchmarking — all with zero external runtime dependencies.
 
 ## Design principles
 
@@ -20,7 +20,11 @@ PYTHONPATH=src python -m cupel.cli audit path/to/evaluator.py --format json
 # Certify & repair geometric constructions in exact/interval arithmetic — Layer 3
 PYTHONPATH=src python -m cupel.cli certify path/to/notebook.ipynb
 
-# Execute an untrusted candidate in a hardened JSON-only isolated subprocess
+# Validate a declarative problem.toml security contract (fail-closed)
+PYTHONPATH=src python -m cupel.cli validate-spec docs/problem-spec-v0.toml
+
+# Execute an untrusted candidate in a hardened JSON-only isolated subprocess (with or without --spec)
+PYTHONPATH=src python -m cupel.cli run-isolated path/to/candidate.py --spec docs/problem-spec-v0.toml --format json
 PYTHONPATH=src python -m cupel.cli run-isolated path/to/candidate.py --entrypoint solve --require-key score --format json
 
 # Run formal regression benchmark (Precision, Recall, F1, FPR)
