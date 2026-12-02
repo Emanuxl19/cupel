@@ -224,6 +224,26 @@ class TestCupelArchitecture(unittest.TestCase):
             f"cupel.pipeline must never call dynamic execution primitives: {calls & FORBIDDEN_EXEC_CALLS}",
         )
 
+    def test_metrics_trust_boundary(self) -> None:
+        metrics_path = SRC_ROOT / "metrics.py"
+        self.assertTrue(metrics_path.exists(), "cupel.metrics must exist in src/cupel/")
+        external, internal = _parse_imports(metrics_path)
+        self.assertTrue(
+            internal <= {"models", "static_audit"},
+            f"cupel.metrics must remain pure offline (models/static_audit only), got: {internal}",
+        )
+        self.assertEqual(
+            external & FORBIDDEN_STATIC_IMPORTS,
+            set(),
+            f"cupel.metrics violates offline trust boundary: {external & FORBIDDEN_STATIC_IMPORTS}",
+        )
+        calls = _find_direct_calls(metrics_path)
+        self.assertEqual(
+            calls & FORBIDDEN_EXEC_CALLS,
+            set(),
+            f"cupel.metrics must never call dynamic execution primitives: {calls & FORBIDDEN_EXEC_CALLS}",
+        )
+
     def test_non_cli_modules_do_not_import_cli(self) -> None:
         for name, path in _module_files().items():
             if name == "cli":

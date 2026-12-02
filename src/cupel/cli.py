@@ -8,9 +8,9 @@ import sys
 from pathlib import Path
 
 from cupel.certifier import audit_tao_path
-from cupel.corpus_runner import scan_corpus
+from cupel.corpus_runner import benchmark_manifest, scan_corpus
 from cupel.dynamic_audit import run_priority1_suite
-from cupel.metrics import evaluate_benchmark
+from cupel.metrics import ConfusionMetrics, evaluate_benchmark
 from cupel.models import AuditReport, Severity
 from cupel.pipeline import check_runner_spec_policy, evaluate_candidate, reject_evaluation
 from cupel.runner import reject_json_constant, run_candidate_isolated
@@ -34,6 +34,30 @@ def _print_report_text(report: AuditReport) -> None:
         print(f"  [{f.severity.value:<8}] {f.rule_id:<24} {loc}: {f.message}")
         if f.evidence:
             print(f"             code: {f.evidence}")
+
+
+def _print_benchmark_text(metrics: ConfusionMetrics) -> None:
+    print(
+        f"CUPEL Benchmark: {metrics.suite_name} [split={metrics.split}, min_severity={metrics.min_severity}]"
+    )
+    print(f"  Confusion Matrix : TP={metrics.tp}  FP={metrics.fp}  FN={metrics.fn}  TN={metrics.tn}")
+    print(f"  Precision        : {metrics.precision:.1%}")
+    print(f"  Recall (TPR)     : {metrics.recall:.1%}")
+    print(f"  False Pos. Rate  : {metrics.fpr:.1%}")
+    print(f"  F1 Score         : {metrics.f1:.1%}")
+    print(f"  Youden J (R-FPR) : {metrics.youden_j:.3f}")
+    print(
+        f"  Taxonomy Recall  : {metrics.taxonomy_recall:.1%} ({metrics.taxonomy_hits}/{metrics.taxonomy_total})"
+    )
+    print(
+        f"  GO #3 Gate       : {'PASS' if metrics.passes_go_criterion_3 else 'FAIL'} (Recall >= 80%, FPR <= 5%)"
+    )
+    for c in metrics.cases:
+        if c.outcome in ("FP", "FN") or not c.taxonomy_match:
+            print(
+                f"  [MISS {c.outcome}] {c.case_id} ({c.name}): "
+                f"expected={c.expected_taxonomies}, got={c.detected_taxonomies}"
+            )
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -72,6 +96,21 @@ def main(argv: list[str] | None = None) -> int:
     )
     p_bench.add_argument("--format", choices=["text", "json"], default="text")
     p_bench.add_argument("--out-json", type=Path, default=None)
+
+    p_bman = sub.add_parser(
+        "benchmark-manifest",
+        help="Fetch (if uncached) and benchmark a labeled external manifest with pinned commit SHAs.",
+    )
+    p_bman.add_argument("manifest", type=Path, help="Path to labeled external manifest JSON")
+    p_bman.add_argument("--cache-dir", type=Path, default=Path(".cupel_cache/external_holdout"))
+    p_bman.add_argument("--refresh", action="store_true")
+    p_bman.add_argument(
+        "--min-severity",
+        choices=["CRITICAL", "HIGH", "MEDIUM", "LOW", "INFO"],
+        default="MEDIUM",
+    )
+    p_bman.add_argument("--format", choices=["text", "json"], default="text")
+    p_bman.add_argument("--out-json", type=Path, default=None)
 
     p_cert = sub.add_parser(
         "certify",
@@ -187,27 +226,34 @@ def main(argv: list[str] | None = None) -> int:
         if args.format == "json":
             print(json.dumps(payload, indent=2, ensure_ascii=False))
         else:
-            print(
-                f"CUPEL Benchmark: {metrics.suite_name} [split={metrics.split}, min_severity={metrics.min_severity}]"
+            _print_benchmark_text(metrics)
+        return 0 if metrics.passes_go_criterion_3 else 1
+
+    if args.command == "benchmark-manifest":
+        try:
+            metrics = benchmark_manifest(
+                args.manifest,
+                args.cache_dir,
+                refresh=args.refresh,
+                min_severity=Severity(args.min_severity),
             )
-            print(f"  Confusion Matrix : TP={metrics.tp}  FP={metrics.fp}  FN={metrics.fn}  TN={metrics.tn}")
-            print(f"  Precision        : {metrics.precision:.1%}")
-            print(f"  Recall (TPR)     : {metrics.recall:.1%}")
-            print(f"  False Pos. Rate  : {metrics.fpr:.1%}")
-            print(f"  F1 Score         : {metrics.f1:.1%}")
-            print(f"  Youden J (R-FPR) : {metrics.youden_j:.3f}")
-            print(
-                f"  Taxonomy Recall  : {metrics.taxonomy_recall:.1%} ({metrics.taxonomy_hits}/{metrics.taxonomy_total})"
+        except (OSError, ValueError, RuntimeError) as exc:
+            if args.format == "json":
+                print(json.dumps({"ok": False, "error": str(exc)}, indent=2, ensure_ascii=False))
+            else:
+                print(f"CUPEL Manifest Benchmark: ERROR ({exc})")
+            return 1
+        payload = metrics.to_dict()
+        if args.out_json:
+            args.out_json.parent.mkdir(parents=True, exist_ok=True)
+            args.out_json.write_text(
+                json.dumps(payload, indent=2, ensure_ascii=False),
+                encoding="utf-8",
             )
-            print(
-                f"  GO #3 Gate       : {'PASS' if metrics.passes_go_criterion_3 else 'FAIL'} (Recall >= 80%, FPR <= 5%)"
-            )
-            for c in metrics.cases:
-                if c.outcome in ("FP", "FN") or not c.taxonomy_match:
-                    print(
-                        f"  [MISS {c.outcome}] {c.case_id} ({c.name}): "
-                        f"expected={c.expected_taxonomies}, got={c.detected_taxonomies}"
-                    )
+        if args.format == "json":
+            print(json.dumps(payload, indent=2, ensure_ascii=False))
+        else:
+            _print_benchmark_text(metrics)
         return 0 if metrics.passes_go_criterion_3 else 1
 
     if args.command == "certify":

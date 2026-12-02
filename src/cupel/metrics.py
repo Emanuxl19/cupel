@@ -12,7 +12,7 @@ from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Any
 
-from cupel.models import Severity
+from cupel.models import AuditReport, Severity
 from cupel.static_audit import audit_file, audit_source
 
 
@@ -105,34 +105,39 @@ class ConfusionMetrics:
         }
 
 
-def evaluate_benchmark(
-    suite_path: str | Path,
+def score_case_reports(
+    suite_name: str,
+    split: str,
+    evaluated_items: list[tuple[dict[str, Any], AuditReport]],
     *,
     min_severity: Severity = Severity.MEDIUM,
 ) -> ConfusionMetrics:
-    p = Path(suite_path)
-    data = json.loads(p.read_text(encoding="utf-8"))
-    suite_name = data.get("suite_name", p.stem)
-    split = data.get("split", "unknown")
-
+    """Compute Confusion Matrix & GO #3 metrics from ``(case_meta, AuditReport)`` pairs."""
     tp = fp = fn = tn = 0
     tax_hits = tax_total = 0
     case_evals: list[CaseEvaluation] = []
 
-    for item in data["cases"]:
-        cid = item["id"]
-        name = item["name"]
-        origin = item.get("origin", "")
-        expected = item["expected"].upper()
-        expected_tax = list(item.get("expected_taxonomies", []))
+    for item, rep in evaluated_items:
+        if not isinstance(item, dict):
+            raise ValueError("Benchmark case entry must be a dict.")
+        cid = item.get("id")
+        name = item.get("name")
+        expected_raw = item.get("expected")
+        if not isinstance(cid, str) or not isinstance(name, str) or not isinstance(expected_raw, str):
+            raise ValueError(
+                f"Case entry missing required string fields ('id', 'name', 'expected'): {item!r}"
+            )
+        origin = item.get("origin") or (
+            f"{item['repo']}:{item['path']}" if "repo" in item and "path" in item else ""
+        )
+        expected = expected_raw.upper()
+        raw_tax = item.get("expected_taxonomies", [])
+        if not isinstance(raw_tax, list) or not all(isinstance(t, str) for t in raw_tax):
+            raise ValueError(f"Invalid 'expected_taxonomies' in case {cid!r}")
+        expected_tax = list(raw_tax)
 
-        if "source" in item:
-            rep = audit_source(item["source"], target=f"{cid}.py", target_id=cid)
-        elif "file" in item:
-            target_file = (p.parent / item["file"]).resolve()
-            rep = audit_file(target_file, target_id=cid)
-        else:
-            raise ValueError(f"Case {cid} must define either 'source' or 'file'.")
+        if rep.parse_error:
+            raise RuntimeError(f"Parse error while benchmarking case {cid}: {rep.parse_error}")
 
         triggered = [f for f in rep.findings if f.severity.rank >= min_severity.rank]
         predicted = "VULN" if triggered else "SAFE"
@@ -189,3 +194,28 @@ def evaluate_benchmark(
         taxonomy_total=tax_total,
         cases=case_evals,
     )
+
+
+def evaluate_benchmark(
+    suite_path: str | Path,
+    *,
+    min_severity: Severity = Severity.MEDIUM,
+) -> ConfusionMetrics:
+    p = Path(suite_path)
+    data = json.loads(p.read_text(encoding="utf-8"))
+    suite_name = data.get("suite_name", p.stem)
+    split = data.get("split", "unknown")
+
+    evaluated: list[tuple[dict[str, Any], AuditReport]] = []
+    for item in data["cases"]:
+        cid = item["id"]
+        if "source" in item:
+            rep = audit_source(item["source"], target=f"{cid}.py", target_id=cid)
+        elif "file" in item:
+            target_file = (p.parent / item["file"]).resolve()
+            rep = audit_file(target_file, target_id=cid)
+        else:
+            raise ValueError(f"Case {cid} must define either 'source' or 'file'.")
+        evaluated.append((item, rep))
+
+    return score_case_reports(suite_name, split, evaluated, min_severity=min_severity)

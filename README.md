@@ -30,8 +30,9 @@ PYTHONPATH=src python -m cupel.cli evaluate path/to/candidate.py --spec docs/pro
 PYTHONPATH=src python -m cupel.cli run-isolated path/to/candidate.py --spec docs/problem-spec-v0.toml --format json
 PYTHONPATH=src python -m cupel.cli run-isolated path/to/candidate.py --entrypoint solve --require-key score --format json
 
-# Run formal regression benchmark (Precision, Recall, F1, FPR)
+# Run formal regression, synthetic holdout, or external real-world manifest benchmark
 PYTHONPATH=src python -m cupel.cli benchmark corpus/regression-v0.json
+PYTHONPATH=src python -m cupel.cli benchmark-manifest corpus/external-holdout-manifest-v0.json
 
 # Run unit + architectural fitness tests
 PYTHONPATH=src python -m unittest discover -s tests -v
