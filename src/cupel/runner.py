@@ -103,19 +103,28 @@ def reject_json_constant(token: str) -> Any:
     raise ValueError(f"Non-finite JSON constant rejected: {token}")
 
 
-def _contains_non_finite(value: Any, depth: int = 0) -> bool:
-    """Check for non-finite floats (catches JSON ``1e9999`` overflow via ``parse_float``)."""
-    if depth > 64:
-        return True
-    if isinstance(value, bool):
-        return False
-    if isinstance(value, float):
-        return not math.isfinite(value)
-    if isinstance(value, list):
-        return any(_contains_non_finite(v, depth + 1) for v in value)
-    if isinstance(value, dict):
-        return any(_contains_non_finite(v, depth + 1) for v in value.values())
-    return False
+def _check_output_safety(value: Any, max_depth: int = 64) -> str | None:
+    """Iteratively reject excessive nesting (> ``max_depth``) and non-finite floats.
+
+    Ensures OS- and CPython-version-independent fail-closed rejection (both
+    ``json.loads`` ``RecursionError`` and deep-parsed JSON yield ``invalid_json``;
+    JSON ``1e9999`` float overflows yield ``non_finite_value``).
+    """
+    stack: list[tuple[Any, int]] = [(value, 0)]
+    while stack:
+        cur, depth = stack.pop()
+        if depth > max_depth:
+            return "invalid_json"
+        if isinstance(cur, bool):
+            continue
+        if isinstance(cur, float):
+            if not math.isfinite(cur):
+                return "non_finite_value"
+        elif isinstance(cur, list):
+            stack.extend((item, depth + 1) for item in cur)
+        elif isinstance(cur, dict):
+            stack.extend((item, depth + 1) for item in cur.values())
+    return None
 
 
 def _validate_output_schema(
@@ -124,8 +133,9 @@ def _validate_output_schema(
     require_dict: bool,
     required_score_keys: Sequence[str],
 ) -> str | None:
-    if _contains_non_finite(output):
-        return "non_finite_value"
+    safety_err = _check_output_safety(output)
+    if safety_err is not None:
+        return safety_err
     if not (require_dict or required_score_keys):
         return None
     if not isinstance(output, dict):

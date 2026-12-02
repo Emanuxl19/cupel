@@ -125,6 +125,7 @@ class TestHardenedIsolatedRunner(unittest.TestCase):
         attacks = [
             ("raw_nan", "Path(sys.argv[4]).write_text('{\"score\": NaN}')", "invalid_json"),
             ("raw_1e400", "Path(sys.argv[4]).write_text('{\"score\": 1e400}')", "non_finite_value"),
+            ("deep_nest_70", "Path(sys.argv[4]).write_text('[' * 70 + ']' * 70)", "invalid_json"),
             ("deep_nest", "Path(sys.argv[4]).write_text('[' * 5000 + ']' * 5000)", "invalid_json"),
             ("binary_junk", "Path(sys.argv[4]).write_bytes(b'\\xff\\xfe\\x00bad')", "invalid_json"),
             ("oversized", "Path(sys.argv[4]).write_bytes(b' ' * 20000)", "output_too_large"),
