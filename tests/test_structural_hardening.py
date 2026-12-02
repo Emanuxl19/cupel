@@ -14,8 +14,10 @@ import ast
 import errno
 import io
 import json
+import re
 import stat
 import tempfile
+import tomllib
 import unittest
 from contextlib import redirect_stdout
 from pathlib import Path
@@ -272,6 +274,45 @@ class TestStructuralHardeningRegressions(unittest.TestCase):
         mod = ast.parse("SHARED_CONST: frozenset[str] = frozenset({'a'})\nPLAIN_CONST = 123\n")
         names = [k for k, _ in _collect_module_constants(mod, "sample")]
         self.assertEqual(names, ["SHARED_CONST", "PLAIN_CONST"])
+
+    def test_package_version_and_ci_quality_gate_hardening_invariants(self) -> None:
+        import cupel
+
+        repo_root = Path(__file__).resolve().parent.parent
+        pyproject = tomllib.loads((repo_root / "pyproject.toml").read_text(encoding="utf-8"))
+        self.assertEqual(cupel.__version__, pyproject["project"]["version"])
+
+        readme_text = (repo_root / "README.md").read_text(encoding="utf-8")
+        self.assertIn(f"v{cupel.__version__}", readme_text)
+
+        ci_text = (repo_root / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8")
+        self.assertIn("persist-credentials: false", ci_text)
+        self.assertIn("ruff==", ci_text)
+        self.assertIn("mypy==", ci_text)
+        self.assertIn("coverage==", ci_text)
+        self.assertIn("ruff check src tests", ci_text)
+        self.assertIn("ruff format --check src tests", ci_text)
+        self.assertIn("mypy --ignore-missing-imports --check-untyped-defs --warn-unused-ignores", ci_text)
+        self.assertIn("coverage run --branch --source=src/cupel", ci_text)
+        self.assertIn("line_pct < 90.0 or branch_pct < 81.0", ci_text)
+
+        # Every GitHub Action `uses:` across workflows must be pinned to a 40-char commit SHA,
+        # and every `actions/checkout` step must set `persist-credentials: false`.
+        for wf_name in ("ci.yml", "l2-linux.yml"):
+            wf_text = (repo_root / ".github" / "workflows" / wf_name).read_text(encoding="utf-8")
+            uses_refs = re.findall(r"uses:\s*([^\s#]+)", wf_text)
+            self.assertGreaterEqual(len(uses_refs), 2)
+            for ref in uses_refs:
+                self.assertRegex(
+                    ref,
+                    r"@[0-9a-f]{40}\Z",
+                    f"Action {ref!r} in {wf_name} must be pinned to a 40-char commit SHA",
+                )
+            self.assertEqual(
+                wf_text.count("persist-credentials: false"),
+                wf_text.count("uses: actions/checkout@"),
+                f"Every actions/checkout in {wf_name} must set persist-credentials: false",
+            )
 
 
 if __name__ == "__main__":

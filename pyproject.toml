@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "cupel"
-version = "0.1.0.dev0"
+version = "0.3.0.dev0"
 description = "Engine-neutral evaluation hardening, auditing, and certification for LLM-driven program discovery"
 readme = "README.md"
 license = { text = "Apache-2.0" }
