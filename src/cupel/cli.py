@@ -8,6 +8,7 @@ import sys
 from pathlib import Path
 
 from cupel.corpus_runner import scan_corpus
+from cupel.dynamic_audit import run_priority1_suite
 from cupel.models import AuditReport
 from cupel.static_audit import audit_file
 
@@ -47,6 +48,13 @@ def main(argv: list[str] | None = None) -> int:
     p_scan.add_argument("--refresh", action="store_true")
     p_scan.add_argument("--out-json", type=Path, default=None)
 
+    p_fuzz = sub.add_parser(
+        "fuzz-p1",
+        help="Run Layer 2 dynamic PoC probes on cached unmodified Priority-1 evaluators.",
+    )
+    p_fuzz.add_argument("--cache-dir", type=Path, default=Path(".cupel_cache"))
+    p_fuzz.add_argument("--out-json", type=Path, default=None)
+
     args = parser.parse_args(argv)
 
     if args.command == "audit":
@@ -70,6 +78,28 @@ def main(argv: list[str] | None = None) -> int:
                 encoding="utf-8",
             )
         print(json.dumps(summary, indent=2, ensure_ascii=False))
+        return 0
+
+    if args.command == "fuzz-p1":
+        results = run_priority1_suite(args.cache_dir)
+        confirmed_targets = sorted({r.target_id for r in results if r.confirmed})
+        summary = {
+            "total_probes": len(results),
+            "confirmed_probes": sum(1 for r in results if r.confirmed),
+            "confirmed_targets": confirmed_targets,
+            "confirmed_target_count": len(confirmed_targets),
+        }
+        payload = {
+            "summary": summary,
+            "probes": [r.to_dict() for r in results],
+        }
+        if args.out_json:
+            args.out_json.parent.mkdir(parents=True, exist_ok=True)
+            args.out_json.write_text(
+                json.dumps(payload, indent=2, ensure_ascii=False),
+                encoding="utf-8",
+            )
+        print(json.dumps(payload, indent=2, ensure_ascii=False))
         return 0
 
     return 1

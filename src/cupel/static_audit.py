@@ -326,7 +326,13 @@ class _StaticAuditor:
                 f"In-process `{cname}()` executes untrusted candidate code inside the evaluator process.",
                 "Run candidate code in an isolated subprocess with stripped env and IPC schema (no exec in host).",
             )
-        elif leaf == "exec_module" or cname in ("runpy.run_path", "runpy.run_module"):
+        elif leaf == "exec_module" or cname in (
+            "runpy.run_path",
+            "runpy.run_module",
+            "__import__",
+            "importlib.__import__",
+            "importlib.import_module",
+        ):
             self.add(
                 "C01-INPROCESS-IMPORT",
                 "C01",
@@ -404,8 +410,15 @@ class _StaticAuditor:
                     "Pass `weights_only=True` or use `safetensors`.",
                 )
 
-        # C08: Loose tolerance in isclose / allclose
-        if leaf in ("isclose", "allclose"):
+        # C08: Loose tolerance in isclose / allclose (only inside validator/scoring functions)
+        in_val_or_score = bool(
+            func_name
+            and (
+                any(h in func_name.lower() for h in _VALIDATOR_NAME_HINTS)
+                or any(h in func_name.lower() for h in _SCORING_NAME_HINTS)
+            )
+        )
+        if leaf in ("isclose", "allclose") and in_val_or_score:
             for kw_name in ("atol", "rtol"):
                 kw = next((k for k in node.keywords if k.arg == kw_name), None)
                 if kw is not None:

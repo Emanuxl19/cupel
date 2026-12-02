@@ -156,6 +156,20 @@ def evaluate(candidate_cmd):
         info_only = [f for f in rep.findings if f.rule_id == "C08-FLOAT64-GEOMETRY"]
         self.assertEqual(info_only[0].severity, Severity.INFO)
 
+    def test_module_level_allclose_is_not_flagged_as_c08_false_positive(self) -> None:
+        """Regression test for TA-04 L826 false positive (canonical rotation deduplication)."""
+        code = """
+import numpy as np
+
+ROTATIONS = []
+for r in [np.eye(3)]:
+    if not any(np.allclose(r, existing, atol=1e-3) for existing in ROTATIONS):
+        ROTATIONS.append(r)
+"""
+        rep = audit_source(code, target="dedup_rotations.py")
+        rules = {f.rule_id for f in rep.findings}
+        self.assertNotIn("C08-LOOSE-TOLERANCE", rules)
+
 
 if __name__ == "__main__":
     unittest.main()
