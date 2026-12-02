@@ -56,5 +56,20 @@ jobs:
               assert data["summary"]["invalidated"] == 1
               assert data["summary"]["certified_repairs"] == 1
               assert data["summary"]["passes_go_criterion_4"] is True
-          print("L3 certify smoke test PASS")
+              cand = Path(tmp) / "cand.py"
+              cand.write_text(
+                  "def solve():\n"
+                  "    return {'centers': [[0.25, 0.5], [0.75, 0.5]], 'radii': [0.25, 0.25], 'sum_radii': 999999.0}\n",
+                  encoding="utf-8",
+              )
+              ev = subprocess.run(
+                  [
+                      sys.executable, "-m", "cupel.cli", "evaluate", str(cand),
+                      "--spec", "docs/problem-spec-v0.toml", "--expected-items", "2", "--format", "json",
+                  ],
+                  capture_output=True, text=True, check=True,
+              )
+              ev_data = json.loads(ev.stdout)
+              assert ev_data["ok"] is True and abs(ev_data["score"] - 0.5) < 1e-12
+          print("L3 certify & end-to-end evaluate smoke test PASS")
           PY

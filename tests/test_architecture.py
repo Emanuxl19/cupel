@@ -204,6 +204,26 @@ class TestCupelArchitecture(unittest.TestCase):
             f"cupel.spec_loader must never call dynamic execution primitives: {calls & FORBIDDEN_EXEC_CALLS}",
         )
 
+    def test_pipeline_trust_boundary(self) -> None:
+        pipe_path = SRC_ROOT / "pipeline.py"
+        self.assertTrue(pipe_path.exists(), "cupel.pipeline must exist in src/cupel/")
+        external, internal = _parse_imports(pipe_path)
+        self.assertTrue(
+            internal <= {"spec_loader", "runner", "certifier"},
+            f"cupel.pipeline may only compose spec_loader/runner/certifier, got: {internal}",
+        )
+        self.assertEqual(
+            external & FORBIDDEN_STATIC_IMPORTS,
+            set(),
+            f"cupel.pipeline violates host trust boundary: {external & FORBIDDEN_STATIC_IMPORTS}",
+        )
+        calls = _find_direct_calls(pipe_path)
+        self.assertEqual(
+            calls & FORBIDDEN_EXEC_CALLS,
+            set(),
+            f"cupel.pipeline must never call dynamic execution primitives: {calls & FORBIDDEN_EXEC_CALLS}",
+        )
+
     def test_non_cli_modules_do_not_import_cli(self) -> None:
         for name, path in _module_files().items():
             if name == "cli":

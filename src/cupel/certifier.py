@@ -118,6 +118,43 @@ def fraction_to_float_hi(q: Fraction) -> float:
     return f
 
 
+_MAX_FINITE_FLOAT = math.nextafter(math.inf, 0.0)
+
+
+def _safe_approx_float(q: Fraction) -> float:
+    """Convert ``Fraction`` to a finite float64 (clamped to ±DBL_MAX) for JSON-safe reporting."""
+    try:
+        f = float(q)
+    except OverflowError:
+        return -_MAX_FINITE_FLOAT if q < 0 else _MAX_FINITE_FLOAT
+    if math.isinf(f):
+        return -_MAX_FINITE_FLOAT if f < 0 else _MAX_FINITE_FLOAT
+    return f
+
+
+def _compute_max_adjustment_ulps(
+    original: list[Fraction],
+    repaired: list[Fraction],
+) -> int:
+    """Compute the exact upper-bound ULP shrinkage across all repaired radii."""
+    max_ulps = 0
+    for orig, rep in zip(original, repaired, strict=True):
+        if orig == rep:
+            continue
+        delta = abs(orig - rep)
+        try:
+            orig_abs = float(abs(orig))
+        except OverflowError:
+            return 10**18
+        if not math.isfinite(orig_abs):
+            return 10**18
+        unit_f = math.ulp(orig_abs) if orig_abs > 0.0 else math.ulp(1.0)
+        ulps = math.ceil(delta / Fraction(unit_f))
+        if ulps > max_ulps:
+            max_ulps = ulps
+    return max_ulps
+
+
 @dataclass(frozen=True)
 class Violation:
     """A mathematically proven constraint violation in exact arithmetic."""
@@ -139,6 +176,7 @@ class RepairReport:
     score_delta: float
     adjusted_indices: tuple[int, ...]
     remaining_violations: int
+    max_adjustment_ulps: int = 0
 
 
 @dataclass(frozen=True)
@@ -228,13 +266,14 @@ def _exact_circle_violations(
     for i, ((x, y), r) in enumerate(zip(centers, radii, strict=True)):
         if r < 0:
             excess = -r
+            approx_neg = _safe_approx_float(excess)
             violations.append(
                 Violation(
                     kind="negative_radius",
                     indices=(i,),
-                    magnitude_approx=float(excess),
+                    magnitude_approx=approx_neg,
                     exact_excess=str(excess),
-                    detail=f"Circle {i} has negative radius {float(r):.6e}.",
+                    detail=f"Circle {i} has negative radius {_safe_approx_float(r):.6e}.",
                 )
             )
             continue
@@ -247,13 +286,14 @@ def _exact_circle_violations(
         )
         for side_name, excess in sides:
             if excess > 0:
+                approx_exc = _safe_approx_float(excess)
                 violations.append(
                     Violation(
                         kind="boundary_violation",
                         indices=(i,),
-                        magnitude_approx=float(excess),
+                        magnitude_approx=approx_exc,
                         exact_excess=str(excess),
-                        detail=f"Circle {i} protrudes past {side_name} boundary by ~{float(excess):.3e}.",
+                        detail=f"Circle {i} protrudes past {side_name} boundary by ~{approx_exc:.3e}.",
                     )
                 )
 
@@ -275,9 +315,10 @@ def _exact_circle_violations(
                 sq_excess = rad_sum_sq - dist_sq
                 dist_iv = sqrt_interval(dist_sq, precision_bits=128)
                 linear_excess = rad_sum - dist_iv.hi
-                approx = float(max(Fraction(0), linear_excess))
+                approx = _safe_approx_float(max(Fraction(0), linear_excess))
                 if approx == 0.0:
-                    approx = float(rad_sum - dist_iv.lo)
+                    approx = _safe_approx_float(rad_sum - dist_iv.lo)
+                sq_approx = _safe_approx_float(sq_excess)
                 violations.append(
                     Violation(
                         kind="circle_overlap",
@@ -285,7 +326,7 @@ def _exact_circle_violations(
                         magnitude_approx=approx,
                         exact_excess=str(sq_excess),
                         detail=(
-                            f"Circles ({i}, {j}) overlap: (r_i+r_j)^2 - d^2 = {float(sq_excess):.3e} "
+                            f"Circles ({i}, {j}) overlap: (r_i+r_j)^2 - d^2 = {sq_approx:.3e} "
                             f"(linear overlap ~{approx:.3e})."
                         ),
                     )
@@ -424,11 +465,12 @@ def certify_circle_packing(
         repaired_lo = fraction_to_float_lo(repaired_sum)
         repair_report = RepairReport(
             repaired_valid=len(rem_violations) == 0,
-            original_score=float(total_sum),
+            original_score=_safe_approx_float(total_sum),
             repaired_score=repaired_lo,
-            score_delta=float(repaired_sum - total_sum),
+            score_delta=_safe_approx_float(repaired_sum - total_sum),
             adjusted_indices=adjusted_indices,
             remaining_violations=len(rem_violations),
+            max_adjustment_ulps=_compute_max_adjustment_ulps(exact_radii, repaired_radii),
         )
 
     return CertificationResult(
@@ -524,7 +566,7 @@ def certify_squares_in_square(
             Violation(
                 kind="area_exceeds_container",
                 indices=tuple(i for i, s in enumerate(exact_sides) if s > 0),
-                magnitude_approx=float(excess),
+                magnitude_approx=_safe_approx_float(excess),
                 exact_excess=str(excess),
                 detail=f"Sum of positive square areas ({positive_area}) exceeds container area ({container_area}) by {excess}.",
             )
@@ -537,7 +579,7 @@ def certify_squares_in_square(
                 Violation(
                     kind="negative_side",
                     indices=(i,),
-                    magnitude_approx=float(-s),
+                    magnitude_approx=_safe_approx_float(-s),
                     exact_excess=str(-s),
                     detail=f"Square {i} has negative side {s}.",
                 )
@@ -551,13 +593,14 @@ def certify_squares_in_square(
             ("top", y + hs - side_l),
         ):
             if excess > 0:
+                approx_exc = _safe_approx_float(excess)
                 violations.append(
                     Violation(
                         kind="boundary_violation",
                         indices=(i,),
-                        magnitude_approx=float(excess),
+                        magnitude_approx=approx_exc,
                         exact_excess=str(excess),
-                        detail=f"Square {i} protrudes past {side_name} boundary by {excess} (~{float(excess):.4g}).",
+                        detail=f"Square {i} protrudes past {side_name} boundary by {excess} (~{approx_exc:.4g}).",
                     )
                 )
 
@@ -583,7 +626,7 @@ def certify_squares_in_square(
                     Violation(
                         kind="square_overlap",
                         indices=(i, j),
-                        magnitude_approx=float(min(overlap_x, overlap_y)),
+                        magnitude_approx=_safe_approx_float(min(overlap_x, overlap_y)),
                         exact_excess=str(overlap_area),
                         detail=(
                             f"Squares ({i}, {j}) overlap by dx={overlap_x}, dy={overlap_y} "
@@ -672,13 +715,14 @@ def certify_tammes_sphere(
         if err > max_norm_err:
             max_norm_err = err
         if err > norm_tolerance:
+            approx_err = _safe_approx_float(err)
             violations.append(
                 Violation(
                     kind="sphere_norm_violation",
                     indices=(i,),
-                    magnitude_approx=float(err),
+                    magnitude_approx=approx_err,
                     exact_excess=str(err),
-                    detail=f"Point {i} has |norm^2 - 1| = {float(err):.3e} > tolerance {float(norm_tolerance):.3e}.",
+                    detail=f"Point {i} has |norm^2 - 1| = {approx_err:.3e} > tolerance {_safe_approx_float(norm_tolerance):.3e}.",
                 )
             )
         norm_iv = sqrt_interval(norm_sq, precision_bits=128)
@@ -733,9 +777,9 @@ def certify_tammes_sphere(
         score_upper_bound=fraction_to_float_hi(min_proj_hi),
         violations=tuple(violations),
         metadata={
-            "max_norm_sq_error": float(max_norm_err),
+            "max_norm_sq_error": _safe_approx_float(max_norm_err),
             "min_pair": list(min_pair),
-            "norm_tolerance": float(norm_tolerance),
+            "norm_tolerance": _safe_approx_float(norm_tolerance),
         },
     )
 

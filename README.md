@@ -2,7 +2,7 @@
 
 **CUPEL** (*Continuous-score Unified Program Evaluation Layer*) is an open, engine-neutral, **local-first** auditing and certification toolkit for evaluators used in LLM-driven program discovery (OpenEvolve, ShinkaEvolve, LLM4AD, ADRS, AlphaEvolve Cloud, AlgoTune).
 
-> **Status:** Early validation (`v0.3.0.dev0`). Shipping Layer 1 (deterministic static AST/taint auditor), Layer 2 (hardened JSON-only isolated runner & dynamic PoCs), Layer 3 (exact rational & interval-arithmetic certifier), declarative `problem.toml` security validation, and formal regression/holdout benchmarking — all with zero external runtime dependencies.
+> **Status:** Early validation (`v0.3.0.dev0`). Shipping Layer 1 (deterministic static AST/taint auditor), Layer 2 (hardened JSON-only isolated runner & dynamic PoCs), Layer 3 (exact rational & interval-arithmetic certifier), declarative `problem.toml` security validation, an end-to-end hardened evaluation pipeline (`cupel evaluate` & OpenEvolve-compatible adapter), and formal regression/holdout benchmarking — all with zero external runtime dependencies.
 
 ## Design principles
 
@@ -22,6 +22,9 @@ PYTHONPATH=src python -m cupel.cli certify path/to/notebook.ipynb
 
 # Validate a declarative problem.toml security contract (fail-closed)
 PYTHONPATH=src python -m cupel.cli validate-spec docs/problem-spec-v0.toml
+
+# Run the full hardened evaluation pipeline (spec -> isolated runner -> host L3 certification)
+PYTHONPATH=src python -m cupel.cli evaluate path/to/candidate.py --spec docs/problem-spec-v0.toml --format json
 
 # Execute an untrusted candidate in a hardened JSON-only isolated subprocess (with or without --spec)
 PYTHONPATH=src python -m cupel.cli run-isolated path/to/candidate.py --spec docs/problem-spec-v0.toml --format json

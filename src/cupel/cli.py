@@ -12,6 +12,7 @@ from cupel.corpus_runner import scan_corpus
 from cupel.dynamic_audit import run_priority1_suite
 from cupel.metrics import evaluate_benchmark
 from cupel.models import AuditReport, Severity
+from cupel.pipeline import check_runner_spec_policy, evaluate_candidate, reject_evaluation
 from cupel.runner import reject_json_constant, run_candidate_isolated
 from cupel.spec_loader import load_and_validate_spec
 from cupel.static_audit import audit_file
@@ -106,6 +107,23 @@ def main(argv: list[str] | None = None) -> int:
     )
     p_spec.add_argument("path", type=Path, help="Path to problem.toml")
     p_spec.add_argument("--format", choices=["text", "json"], default="text")
+
+    p_eval = sub.add_parser(
+        "evaluate",
+        help="Run the full fail-closed pipeline (spec -> isolated runner -> host L3 certification).",
+    )
+    p_eval.add_argument("path", type=Path, help="Path to candidate Python file")
+    p_eval.add_argument("--spec", type=Path, required=True, help="Path to problem.toml contract")
+    p_eval.add_argument("--args-json", default=None, help="Optional JSON argument payload")
+    p_eval.add_argument("--expected-items", type=int, default=None, help="Required artifact item count")
+    p_eval.add_argument("--timeout", type=float, default=None, help="Wall-clock timeout (<= spec limit)")
+    p_eval.add_argument("--max-bytes", type=int, default=1_048_576, help="Max IPC JSON payload bytes")
+    p_eval.add_argument(
+        "--allow-repair",
+        action="store_true",
+        help="Allow L3 certified repair when permitted by spec certification.auto_repair_ulps > 0",
+    )
+    p_eval.add_argument("--format", choices=["text", "json"], default="text")
 
     args = parser.parse_args(argv)
 
@@ -262,33 +280,16 @@ def main(argv: list[str] | None = None) -> int:
                     {"spec_issues": spec_rep.to_dict()["issues"]},
                 )
             spec = spec_rep.spec
-            if spec.language.lower() != "python":
-                return _reject_run(
-                    f"unsupported_spec_policy: isolated runner only supports python candidates, got {spec.language!r}"
-                )
-            if spec.ipc not in {"json", "json_or_npz_no_pickle"}:
-                return _reject_run(
-                    f"unsupported_spec_policy: isolated runner requires JSON-compatible IPC, got {spec.ipc!r}"
-                )
-            if spec.sandbox_mode not in {"auto", "subprocess"}:
-                return _reject_run(
-                    f"unsupported_spec_policy: isolated runner cannot satisfy sandbox.mode={spec.sandbox_mode!r} without silent downgrade"
-                )
-            if spec.env_allowlist:
-                return _reject_run(
-                    "unsupported_spec_policy: isolated runner strips environment unconditionally and cannot honor non-empty sandbox.env_allowlist"
-                )
-            if args.entrypoint is not None and args.entrypoint != spec.entrypoint:
-                return _reject_run(
-                    f"spec_policy_violation: --entrypoint {args.entrypoint!r} conflicts with spec candidate.entrypoint {spec.entrypoint!r}"
-                )
+            policy_err = check_runner_spec_policy(
+                spec,
+                entrypoint=args.entrypoint,
+                timeout_seconds=args.timeout,
+            )
+            if policy_err is not None:
+                return _reject_run(policy_err)
             entrypoint = spec.entrypoint
             if args.timeout is None:
                 timeout_sec = spec.timeout_seconds
-            elif args.timeout > spec.timeout_seconds:
-                return _reject_run(
-                    f"spec_policy_violation: --timeout ({args.timeout}s) exceeds spec sandbox.timeout_seconds ({spec.timeout_seconds}s)"
-                )
             if spec.primary_metric not in req_keys:
                 req_keys.insert(0, spec.primary_metric)
 
@@ -331,6 +332,51 @@ def main(argv: list[str] | None = None) -> int:
             for issue in spec_rep.issues:
                 print(f"  [{issue.severity:<8}] {issue.code:<24} {issue.field}: {issue.message}")
         return 0 if spec_rep.valid else 1
+
+    if args.command == "evaluate":
+        try:
+            args_payload = (
+                json.loads(args.args_json, parse_constant=reject_json_constant)
+                if args.args_json is not None
+                else None
+            )
+        except (ValueError, RecursionError) as exc:
+            err_eval = reject_evaluation(
+                problem_id="",
+                candidate_path=str(args.path),
+                primary_metric="",
+                reason=f"invalid_input: {exc}",
+            )
+            if args.format == "json":
+                print(json.dumps(err_eval.to_dict(), indent=2, ensure_ascii=False, allow_nan=False))
+            else:
+                print(f"CUPEL Pipeline Evaluation: REJECTED ({err_eval.rejection_reason})")
+            return 1
+
+        eval_res = evaluate_candidate(
+            args.path,
+            args.spec,
+            args_payload=args_payload,
+            expected_items=args.expected_items,
+            timeout_seconds=args.timeout,
+            max_output_bytes=args.max_bytes,
+            allow_repair=args.allow_repair,
+        )
+        if args.format == "json":
+            print(json.dumps(eval_res.to_dict(), indent=2, ensure_ascii=False, allow_nan=False))
+        else:
+            if eval_res.ok:
+                tag = "REPAIRED+CERTIFIED" if eval_res.repaired else "CERTIFIED"
+                print(
+                    f"CUPEL Pipeline Evaluation: {tag} | {eval_res.problem_id} | "
+                    f"{eval_res.primary_metric}={eval_res.score:.12f} ({eval_res.duration_seconds:.3f}s)"
+                )
+            else:
+                print(
+                    f"CUPEL Pipeline Evaluation: REJECTED ({eval_res.rejection_reason}) | "
+                    f"{eval_res.candidate_path}"
+                )
+        return 0 if eval_res.ok else 1
 
     return 1
 
