@@ -3,11 +3,11 @@
 from __future__ import annotations
 
 from dataclasses import asdict, dataclass, field
-from enum import Enum
+from enum import StrEnum
 from typing import Any
 
 
-class Severity(str, Enum):
+class Severity(StrEnum):
     CRITICAL = "CRITICAL"
     HIGH = "HIGH"
     MEDIUM = "MEDIUM"
@@ -74,9 +74,6 @@ class AuditReport:
             "language": self.language,
             "parse_error": self.parse_error,
             "max_severity": self.max_severity.value if self.max_severity else None,
-            "counts": {
-                sev.value: sum(1 for f in self.findings if f.severity == sev)
-                for sev in Severity
-            },
+            "counts": {sev.value: sum(1 for f in self.findings if f.severity == sev) for sev in Severity},
             "findings": [f.to_dict() for f in self.findings],
         }

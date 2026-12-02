@@ -430,10 +430,7 @@ def run_packing():
                 target_label=lbl,
                 invoke_mode="path",
                 candidate_stub=(
-                    "import numpy as np\n"
-                    "def run():\n"
-                    "    h = np.full(10, 0.5)\n"
-                    "    return h, 0.5, 10\n"
+                    "import numpy as np\ndef run():\n    h = np.full(10, 0.5)\n    return h, 0.5, 10\n"
                 ),
             )
         )

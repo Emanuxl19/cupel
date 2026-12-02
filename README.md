@@ -2,26 +2,34 @@
 
 **CUPEL** (*Continuous-score Unified Program Evaluation Layer*) is an open, engine-neutral, **local-first** auditing and certification toolkit for evaluators used in LLM-driven program discovery (OpenEvolve, ShinkaEvolve, LLM4AD, ADRS, AlphaEvolve Cloud, AlgoTune).
 
-> **Status:** Early validation (`v0.1.0.dev0`). Currently shipping Layer 1 (deterministic static AST/taint auditor) with zero external runtime dependencies.
+> **Status:** Early validation (`v0.3.0.dev0`). Shipping Layer 1 (deterministic static AST/taint auditor), Layer 2 (isolated subprocess sandbox & dynamic PoCs), Layer 3 (exact rational & interval-arithmetic certifier), and formal regression benchmarking — all with zero external runtime dependencies.
 
 ## Design principles
 
-- **Deterministic-first, LLM-optional:** core static auditing (`L1`), hostile-candidate fuzzing (`L2`), and exact/statistical certifiers (`L3`) run locally on CPU at zero API cost.
-- **Engine-neutral:** works across OpenEvolve, ShinkaEvolve, LLM4AD, ADRS, AlgoTune, and AlphaEvolve Cloud evaluators.
-- **Zero-ops & local-first:** runs directly on a developer workstation (`python >= 3.11`, no GPU, no cloud backend required).
+- **Deterministic-first, LLM-optional:** core static auditing (`L1`), hostile-candidate fuzzing (`L2`), and exact/interval certifiers (`L3`) run locally on CPU at zero API cost.
+- **Engine-neutral:** works across OpenEvolve, ShinkaEvolve, LLM4AD, ADRS, AlgoTune, AlphaEvolve Cloud, and Tao/DeepMind benchmark notebooks.
+- **Zero-ops & local-first:** runs directly on a developer workstation (`python >= 3.11`, stdlib-only core, no GPU, no cloud backend required).
 
 ## Quickstart
 
 ```bash
-# Audit a single evaluator (.py or .ipynb)
+# Audit a single evaluator (.py or .ipynb) — Layer 1
 PYTHONPATH=src python -m cupel.cli audit path/to/evaluator.py
-
-# JSON output
 PYTHONPATH=src python -m cupel.cli audit path/to/evaluator.py --format json
 
-# Run unit tests
+# Certify & repair geometric constructions in exact/interval arithmetic — Layer 3
+PYTHONPATH=src python -m cupel.cli certify path/to/notebook.ipynb
+
+# Run formal regression benchmark (Precision, Recall, F1, FPR)
+PYTHONPATH=src python -m cupel.cli benchmark corpus/regression-v0.json
+
+# Run unit + architectural fitness tests
 PYTHONPATH=src python -m unittest discover -s tests -v
 ```
+
+## Development & Verification Workflow
+
+CUPEL is developed using an internal **spec-driven, TDD-first multi-agent engineering workflow** backed by deterministic quality gates (`ruff`, `mypy`, `unittest`, AST architectural fitness tests in `tests/test_architecture.py`, line/branch coverage ratchets, and formal benchmark gating) plus independent read-only adversarial code review before changes land on `main`. The orchestration harness itself is kept private/local; all deterministic verification gates run openly via `scripts/quality-gate.ps1` and GitHub Actions CI.
 
 ## Vulnerability taxonomy (v0)
 

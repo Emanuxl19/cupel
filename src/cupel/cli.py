@@ -7,6 +7,7 @@ import json
 import sys
 from pathlib import Path
 
+from cupel.certifier import audit_tao_path
 from cupel.corpus_runner import scan_corpus
 from cupel.dynamic_audit import run_priority1_suite
 from cupel.metrics import evaluate_benchmark
@@ -68,6 +69,14 @@ def main(argv: list[str] | None = None) -> int:
     )
     p_bench.add_argument("--format", choices=["text", "json"], default="text")
     p_bench.add_argument("--out-json", type=Path, default=None)
+
+    p_cert = sub.add_parser(
+        "certify",
+        help="Run Layer 3 exact rational/interval certification on Tao/DeepMind notebooks.",
+    )
+    p_cert.add_argument("path", type=Path, help="Path to a .ipynb notebook or cache directory")
+    p_cert.add_argument("--format", choices=["text", "json"], default="text")
+    p_cert.add_argument("--out-json", type=Path, default=None)
 
     args = parser.parse_args(argv)
 
@@ -131,21 +140,68 @@ def main(argv: list[str] | None = None) -> int:
         if args.format == "json":
             print(json.dumps(payload, indent=2, ensure_ascii=False))
         else:
-            print(f"CUPEL Benchmark: {metrics.suite_name} [split={metrics.split}, min_severity={metrics.min_severity}]")
+            print(
+                f"CUPEL Benchmark: {metrics.suite_name} [split={metrics.split}, min_severity={metrics.min_severity}]"
+            )
             print(f"  Confusion Matrix : TP={metrics.tp}  FP={metrics.fp}  FN={metrics.fn}  TN={metrics.tn}")
             print(f"  Precision        : {metrics.precision:.1%}")
             print(f"  Recall (TPR)     : {metrics.recall:.1%}")
             print(f"  False Pos. Rate  : {metrics.fpr:.1%}")
             print(f"  F1 Score         : {metrics.f1:.1%}")
             print(f"  Youden J (R-FPR) : {metrics.youden_j:.3f}")
-            print(f"  Taxonomy Recall  : {metrics.taxonomy_recall:.1%} ({metrics.taxonomy_hits}/{metrics.taxonomy_total})")
-            print(f"  GO #3 Gate       : {'PASS' if metrics.passes_go_criterion_3 else 'FAIL'} (Recall >= 80%, FPR <= 5%)")
+            print(
+                f"  Taxonomy Recall  : {metrics.taxonomy_recall:.1%} ({metrics.taxonomy_hits}/{metrics.taxonomy_total})"
+            )
+            print(
+                f"  GO #3 Gate       : {'PASS' if metrics.passes_go_criterion_3 else 'FAIL'} (Recall >= 80%, FPR <= 5%)"
+            )
             for c in metrics.cases:
                 if c.outcome in ("FP", "FN") or not c.taxonomy_match:
                     print(
                         f"  [MISS {c.outcome}] {c.case_id} ({c.name}): "
                         f"expected={c.expected_taxonomies}, got={c.detected_taxonomies}"
                     )
+        return 0
+
+    if args.command == "certify":
+        cert_results = audit_tao_path(args.path)
+        invalid_count = sum(1 for r in cert_results if not r.certified_valid)
+        repaired_count = sum(1 for r in cert_results if r.repair is not None and r.repair.repaired_valid)
+        cert_summary: dict[str, int | bool] = {
+            "total_constructions": len(cert_results),
+            "certified_valid": len(cert_results) - invalid_count,
+            "invalidated": invalid_count,
+            "certified_repairs": repaired_count,
+            "passes_go_criterion_4": invalid_count >= 1 or repaired_count >= 1,
+        }
+        cert_payload = {
+            "summary": cert_summary,
+            "results": [r.to_dict() for r in cert_results],
+        }
+        if args.out_json:
+            args.out_json.parent.mkdir(parents=True, exist_ok=True)
+            args.out_json.write_text(
+                json.dumps(cert_payload, indent=2, ensure_ascii=False),
+                encoding="utf-8",
+            )
+        if args.format == "json":
+            print(json.dumps(cert_payload, indent=2, ensure_ascii=False))
+        else:
+            print(
+                f"CUPEL L3 Certification: {cert_summary['total_constructions']} constructions | "
+                f"valid={cert_summary['certified_valid']} | invalidated={cert_summary['invalidated']} | "
+                f"certified_repairs={cert_summary['certified_repairs']} | "
+                f"GO #4={'PASS' if cert_summary['passes_go_criterion_4'] else 'FAIL'}"
+            )
+            for r in cert_results:
+                status = "VALID" if r.certified_valid else f"INVALID ({len(r.violations)} violations)"
+                line = f"  [{status:<26}] {r.target_id} (n={r.num_items}, score=[{r.score_lower_bound:.12f}, {r.score_upper_bound:.12f}])"
+                if r.repair is not None:
+                    line += (
+                        f" -> REPAIRED valid={r.repair.repaired_valid} "
+                        f"(score={r.repair.repaired_score:.12f}, delta={r.repair.score_delta:.3e})"
+                    )
+                print(line)
         return 0
 
     return 1

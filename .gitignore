@@ -5,5 +5,13 @@ dist/
 build/
 .venv/
 .pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
 .cupel_cache/
 reports/
+
+# Local private multi-agent pipeline (kept local, never published)
+.agents/
+AGENTS.md
+docs/specs/

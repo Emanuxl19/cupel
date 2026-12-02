@@ -8,8 +8,8 @@ from __future__ import annotations
 
 import ast
 import json
+from collections.abc import Iterable
 from pathlib import Path
-from typing import Iterable
 
 from cupel.models import AuditReport, Finding, Severity
 
@@ -165,12 +165,20 @@ def _is_neg_inf_expr(node: ast.AST) -> bool:
         dn = _dotted_name(inner)
         if dn.endswith(".inf") or dn == "inf":
             return True
-        if isinstance(inner, ast.Call) and _dotted_name(inner.func) == "float":
-            if inner.args and isinstance(inner.args[0], ast.Constant):
-                return str(inner.args[0].value).lower() in ("inf", "+inf")
-    if isinstance(node, ast.Call) and _dotted_name(node.func) == "float":
-        if node.args and isinstance(node.args[0], ast.Constant):
-            return str(node.args[0].value).lower() == "-inf"
+        if (
+            isinstance(inner, ast.Call)
+            and _dotted_name(inner.func) == "float"
+            and inner.args
+            and isinstance(inner.args[0], ast.Constant)
+        ):
+            return str(inner.args[0].value).lower() in ("inf", "+inf")
+    if (
+        isinstance(node, ast.Call)
+        and _dotted_name(node.func) == "float"
+        and node.args
+        and isinstance(node.args[0], ast.Constant)
+    ):
+        return str(node.args[0].value).lower() == "-inf"
     return False
 
 
@@ -188,10 +196,7 @@ def _extract_notebook_python(raw_json: str) -> str:
         if cell.get("cell_type") != "code":
             continue
         src = cell.get("source", [])
-        if isinstance(src, str):
-            cell_lines = src.splitlines()
-        else:
-            cell_lines = [s.rstrip("\r\n") for s in src]
+        cell_lines = src.splitlines() if isinstance(src, str) else [s.rstrip("\r\n") for s in src]
         cleaned: list[str] = [f"# --- cell {idx} ---"]
         for ln in cell_lines:
             stripped = ln.lstrip()
@@ -326,12 +331,15 @@ class _StaticAuditor:
             self._inspect_compare(node, current_func)
         elif isinstance(node, ast.Dict):
             for k in node.keys:
-                if isinstance(k, ast.Constant) and isinstance(k.value, str):
-                    if k.value.lower() in _SCORE_DICT_KEYS:
-                        self.returns_numeric_score = True
-                        if self.score_return_line is None:
-                            self.score_return_line = getattr(node, "lineno", 1)
-                            self.score_return_func = current_func
+                if (
+                    isinstance(k, ast.Constant)
+                    and isinstance(k.value, str)
+                    and k.value.lower() in _SCORE_DICT_KEYS
+                ):
+                    self.returns_numeric_score = True
+                    if self.score_return_line is None:
+                        self.score_return_line = getattr(node, "lineno", 1)
+                        self.score_return_func = current_func
 
         for child in ast.iter_child_nodes(node):
             self._walk_node(child, current_func=current_func)
@@ -388,16 +396,12 @@ class _StaticAuditor:
             else:
                 env_expr = _dotted_name(env_kw.value)
                 is_tainted_var = (
-                    isinstance(env_kw.value, ast.Name)
-                    and env_kw.value.id in self.tainted_env_vars
+                    isinstance(env_kw.value, ast.Name) and env_kw.value.id in self.tainted_env_vars
                 )
                 if (
                     is_tainted_var
                     or "environ" in env_expr
-                    or (
-                        isinstance(env_kw.value, ast.Call)
-                        and "environ" in _dotted_name(env_kw.value.func)
-                    )
+                    or (isinstance(env_kw.value, ast.Call) and "environ" in _dotted_name(env_kw.value.func))
                 ):
                     self.add(
                         "C01-ENV-INHERIT",
@@ -434,9 +438,7 @@ class _StaticAuditor:
                 )
         elif cname == "torch.load":
             wo_kw = next((kw for kw in node.keywords if kw.arg == "weights_only"), None)
-            if wo_kw is None or (
-                isinstance(wo_kw.value, ast.Constant) and wo_kw.value.value is not True
-            ):
+            if wo_kw is None or (isinstance(wo_kw.value, ast.Constant) and wo_kw.value.value is not True):
                 self.add(
                     "C02-PICKLE-IPC",
                     "C02",
@@ -475,23 +477,24 @@ class _StaticAuditor:
         lineno = getattr(node, "lineno", 1)
 
         # C07: One-sided -inf check without +inf / NaN guard
-        for op, comp in zip(node.ops, node.comparators):
-            if _is_neg_inf_expr(comp) and isinstance(op, (ast.NotEq, ast.Gt, ast.GtE)):
-                if not self.has_isfinite_or_isinf:
-                    self.add(
-                        "C07-ONE-SIDED-INF",
-                        "C07",
-                        Severity.HIGH,
-                        lineno,
-                        func_name,
-                        "One-sided `-inf` guard does not reject `+inf` or `NaN` scores.",
-                        "Use `math.isfinite(score)` / `np.isfinite(score)` before accepting any score.",
-                    )
+        for op, comp in zip(node.ops, node.comparators, strict=False):
+            if (
+                _is_neg_inf_expr(comp)
+                and isinstance(op, (ast.NotEq, ast.Gt, ast.GtE))
+                and not self.has_isfinite_or_isinf
+            ):
+                self.add(
+                    "C07-ONE-SIDED-INF",
+                    "C07",
+                    Severity.HIGH,
+                    lineno,
+                    func_name,
+                    "One-sided `-inf` guard does not reject `+inf` or `NaN` scores.",
+                    "Use `math.isfinite(score)` / `np.isfinite(score)` before accepting any score.",
+                )
 
         # C08: Loose additive/subtractive tolerance (>= 1e-6) in constraint checks
-        in_validator = bool(
-            func_name and any(h in func_name.lower() for h in _VALIDATOR_NAME_HINTS)
-        )
+        in_validator = bool(func_name and any(h in func_name.lower() for h in _VALIDATOR_NAME_HINTS))
         if in_validator:
             for comp in [node.left, *node.comparators]:
                 tol = self._extract_tolerance_literal(comp)
@@ -539,9 +542,13 @@ class _StaticAuditor:
         # C06: Trusting candidate-defined `evaluate` from exec() namespace
         exec_ns_vars: set[str] = set()
         for sub in ast.walk(fn):
-            if isinstance(sub, ast.Call) and _dotted_name(sub.func) == "exec":
-                if len(sub.args) >= 2 and isinstance(sub.args[1], ast.Name):
-                    exec_ns_vars.add(sub.args[1].id)
+            if (
+                isinstance(sub, ast.Call)
+                and _dotted_name(sub.func) == "exec"
+                and len(sub.args) >= 2
+                and isinstance(sub.args[1], ast.Name)
+            ):
+                exec_ns_vars.add(sub.args[1].id)
         candidate_eval_vars: set[str] = set()
         for sub in ast.walk(fn):
             if isinstance(sub, ast.Assign) and isinstance(sub.value, ast.Call):
@@ -557,29 +564,33 @@ class _StaticAuditor:
                         for t in sub.targets:
                             if isinstance(t, ast.Name):
                                 candidate_eval_vars.add(t.id)
-            elif isinstance(sub, ast.Assign) and isinstance(sub.value, ast.Subscript):
-                if (
-                    isinstance(sub.value.value, ast.Name)
-                    and sub.value.value.id in exec_ns_vars
-                    and isinstance(sub.value.slice, ast.Constant)
-                    and str(sub.value.slice.value).lower() in ("evaluate", "score", "eval")
-                ):
-                    for t in sub.targets:
-                        if isinstance(t, ast.Name):
-                            candidate_eval_vars.add(t.id)
+            elif (
+                isinstance(sub, ast.Assign)
+                and isinstance(sub.value, ast.Subscript)
+                and isinstance(sub.value.value, ast.Name)
+                and sub.value.value.id in exec_ns_vars
+                and isinstance(sub.value.slice, ast.Constant)
+                and str(sub.value.slice.value).lower() in ("evaluate", "score", "eval")
+            ):
+                for t in sub.targets:
+                    if isinstance(t, ast.Name):
+                        candidate_eval_vars.add(t.id)
         if candidate_eval_vars:
             for sub in ast.walk(fn):
-                if isinstance(sub, ast.Call) and isinstance(sub.func, ast.Name):
-                    if sub.func.id in candidate_eval_vars:
-                        self.add(
-                            "C06-SELF-REPORTED-METRIC",
-                            "C06",
-                            Severity.HIGH,
-                            getattr(sub, "lineno", lineno),
-                            fname,
-                            f"Host invokes candidate-defined `{sub.func.id}()` from `exec()` namespace; trusting its returned metric lets the candidate fabricate its own score.",
-                            "Candidate must return only the raw solution artifact; host must validate constraints and compute the metric.",
-                        )
+                if (
+                    isinstance(sub, ast.Call)
+                    and isinstance(sub.func, ast.Name)
+                    and sub.func.id in candidate_eval_vars
+                ):
+                    self.add(
+                        "C06-SELF-REPORTED-METRIC",
+                        "C06",
+                        Severity.HIGH,
+                        getattr(sub, "lineno", lineno),
+                        fname,
+                        f"Host invokes candidate-defined `{sub.func.id}()` from `exec()` namespace; trusting its returned metric lets the candidate fabricate its own score.",
+                        "Candidate must return only the raw solution artifact; host must validate constraints and compute the metric.",
+                    )
 
         # C08 (INFO): Float64 geometry without exact arithmetic
         if any(h in fl for h in _VALIDATOR_NAME_HINTS):
@@ -634,13 +645,10 @@ class _StaticAuditor:
                 if not isinstance(loop, (ast.For, ast.AsyncFor)):
                     continue
                 for stmt in loop.body:
-                    if isinstance(stmt, ast.If) and any(
-                        isinstance(b, ast.Continue) for b in stmt.body
-                    ):
+                    if isinstance(stmt, ast.If) and any(isinstance(b, ast.Continue) for b in stmt.body):
                         cond_txt = ast.unparse(stmt.test).lower() if hasattr(ast, "unparse") else ""
-                        if (
-                            any(op in cond_txt for op in ("<= 0", "== 0", "is none", "not "))
-                            and any(h in cond_txt for h in _CANDIDATE_SKIP_VAR_HINTS)
+                        if any(op in cond_txt for op in ("<= 0", "== 0", "is none", "not ")) and any(
+                            h in cond_txt for h in _CANDIDATE_SKIP_VAR_HINTS
                         ):
                             self.add(
                                 "C10-SILENT-SKIP",
@@ -665,9 +673,7 @@ class _StaticAuditor:
                 if isinstance(sub, ast.For):
                     iter_txt = ast.unparse(sub.iter).lower() if hasattr(ast, "unparse") else ""
                     body_calls = [
-                        self._resolve_call_name(c.func)
-                        for c in ast.walk(sub)
-                        if isinstance(c, ast.Call)
+                        self._resolve_call_name(c.func) for c in ast.walk(sub) if isinstance(c, ast.Call)
                     ]
                     if any(t in _TIMER_CALLS for t in body_calls) or "range(" in iter_txt:
                         # Check if timing occurs around this loop (C12 input reuse risk)
