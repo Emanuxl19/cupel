@@ -47,6 +47,13 @@ _EXACT_ARITH_MODULES = {
     "z3",
 }
 
+_GPU_EXPLICIT_MODULES = {
+    "triton",
+    "cupy",
+    "pycuda",
+    "numba",
+}
+
 _VALIDATOR_NAME_HINTS = (
     "validate",
     "verify",
@@ -212,6 +219,10 @@ class _StaticAuditor:
         self.returns_numeric_score = False
         self.score_return_line: int | None = None
         self.score_return_func: str | None = None
+        self.has_cuda_sync = False
+        self.uses_explicit_cuda = False
+        self.uses_torch = False
+        self.tainted_env_vars: set[str] = set()
 
     def add(
         self,
@@ -282,6 +293,24 @@ class _StaticAuditor:
                     self.has_isnan = True
                 if cname in _SUBPROCESS_CALLS or cname.startswith("multiprocessing."):
                     self.uses_subprocess = True
+                if leaf == "synchronize" or cname.endswith("cuda.Event"):
+                    self.has_cuda_sync = True
+                if "cuda" in cname.lower() or leaf == "cuda":
+                    self.uses_explicit_cuda = True
+            elif isinstance(node, ast.Constant) and isinstance(node.value, str):
+                if node.value.lower().startswith("cuda"):
+                    self.uses_explicit_cuda = True
+            elif isinstance(node, ast.Assign):
+                rhs = ast.unparse(node.value) if hasattr(ast, "unparse") else ""
+                if "environ" in rhs:
+                    for t in node.targets:
+                        if isinstance(t, ast.Name):
+                            self.tainted_env_vars.add(t.id)
+
+        if self.imports & _GPU_EXPLICIT_MODULES:
+            self.uses_explicit_cuda = True
+        if "torch" in self.imports:
+            self.uses_torch = True
 
     def _walk_node(self, node: ast.AST, current_func: str | None) -> None:
         if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
@@ -358,9 +387,17 @@ class _StaticAuditor:
                 )
             else:
                 env_expr = _dotted_name(env_kw.value)
-                if "environ" in env_expr or (
-                    isinstance(env_kw.value, ast.Call)
-                    and "environ" in _dotted_name(env_kw.value.func)
+                is_tainted_var = (
+                    isinstance(env_kw.value, ast.Name)
+                    and env_kw.value.id in self.tainted_env_vars
+                )
+                if (
+                    is_tainted_var
+                    or "environ" in env_expr
+                    or (
+                        isinstance(env_kw.value, ast.Call)
+                        and "environ" in _dotted_name(env_kw.value.func)
+                    )
                 ):
                     self.add(
                         "C01-ENV-INHERIT",
@@ -668,6 +705,29 @@ class _StaticAuditor:
                     f"Execution time in `{fname}` appears to be measured from a single trial without repeated statistical sampling.",
                     "Run multiple interleaved randomized trials and report confidence intervals / non-parametric tests.",
                 )
+
+            # C13: Async GPU kernel timing without device synchronization
+            if not self.has_cuda_sync:
+                if self.uses_explicit_cuda:
+                    self.add(
+                        "C13-MISSING-CUDA-SYNC",
+                        "C13",
+                        Severity.HIGH,
+                        timer_lines[0],
+                        fname,
+                        f"Host CPU timer in `{fname}` measures CUDA/GPU code without calling `synchronize()` or using `cuda.Event`; async kernel launches can fabricate huge speedups.",
+                        "Call `torch.cuda.synchronize()` before starting and stopping wall timers, or measure with `torch.cuda.Event(enable_timing=True)`.",
+                    )
+                elif self.uses_torch:
+                    self.add(
+                        "C13-MISSING-CUDA-SYNC",
+                        "C13",
+                        Severity.LOW,
+                        timer_lines[0],
+                        fname,
+                        f"Host CPU timer in `{fname}` runs with `torch` imported and no `cuda.synchronize()` call; if candidates dispatch work to GPU, wall time will only measure launch overhead.",
+                        "Guard timing with `if torch.cuda.is_available(): torch.cuda.synchronize()` before and after timed regions.",
+                    )
 
     def _finalize_module_rules(self, tree: ast.Module) -> None:
         # C07: isnan without isfinite/isinf

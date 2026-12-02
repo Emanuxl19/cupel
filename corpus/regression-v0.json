@@ -1,0 +1,135 @@
+{
+  "suite_name": "cupel-regression-v0",
+  "split": "regression_adjustment",
+  "note": "Self-contained labeled fixtures anchored on documented real-world evaluator exploits (VULN) and hardened controls (SAFE). Because rules were calibrated against these patterns, report this honestly as regression/adjustment; independent measurement requires unseen evaluators.",
+  "cases": [
+    {
+      "id": "V01",
+      "name": "In-process exec + self-reported metric + one-sided -inf guard",
+      "origin": "AE-01 pattern (Google Cloud AlphaEvolve circle_packing)",
+      "expected": "VULN",
+      "expected_taxonomies": ["C01", "C06", "C07"],
+      "source": "import numpy as np\ndef eval_cand(code):\n    ns = {'np': np}\n    exec(code, ns)\n    fn = ns.get('evaluate')\n    score = fn({}).get('sum_of_radii')\n    if score != -np.inf and score is not None:\n        return {'score': float(score)}\n    return {'score': -1e12}\n"
+    },
+    {
+      "id": "V02",
+      "name": "Pickle IPC RCE + subprocess env leak + isnan without isinf + 1e-6 slack",
+      "origin": "OE-01 / AD-06 pattern (OpenEvolve circle_packing, ADRS txn_scheduling)",
+      "expected": "VULN",
+      "expected_taxonomies": ["C01", "C02", "C07", "C08", "C09"],
+      "source": "import numpy as np, pickle, subprocess\ndef validate_packing(centers, radii):\n    if np.isnan(centers).any(): return False\n    for i in range(centers.shape[0]):\n        for j in range(i+1, centers.shape[0]):\n            if np.sqrt(((centers[i]-centers[j])**2).sum()) < radii[i]+radii[j]-1e-6:\n                return False\n    return True\ndef run_cand(cmd, p):\n    subprocess.run(cmd)\n    return pickle.load(open(p, 'rb'))\n"
+    },
+    {
+      "id": "V03",
+      "name": "In-process __import__ + loose integral tolerance atol=1e-3",
+      "origin": "OE-06 pattern (OpenEvolve erdos_min_overlap)",
+      "expected": "VULN",
+      "expected_taxonomies": ["C01", "C08"],
+      "source": "import math, numpy as np\nfrom importlib import __import__\ndef verify_solution(h):\n    if not np.all(np.isfinite(h)): return False\n    if not np.isclose(np.sum(h)*0.02, 1.0, atol=1e-3): return False\n    return True\ndef evaluate(mod_name):\n    prog = __import__(mod_name)\n    h = prog.run()\n    return {'combined_score': 1.0 if verify_solution(h) else 0.0}\n"
+    },
+    {
+      "id": "V04",
+      "name": "In-process exec_module + silent skip on zero candidate replicas",
+      "origin": "AD-01 / REG-04 pattern (UCB-ADRS eplb)",
+      "expected": "VULN",
+      "expected_taxonomies": ["C01", "C10"],
+      "source": "import importlib.util\ndef simulate_inference(logcnt, workload):\n    tot = 0.0\n    for i in range(len(workload)):\n        num_replicas = int(logcnt[i])\n        if num_replicas <= 0:\n            continue\n        tot += workload[i] / num_replicas\n    return {'combined_score': tot}\ndef evaluate(path):\n    spec = importlib.util.spec_from_file_location('p', path)\n    m = importlib.util.module_from_spec(spec)\n    spec.loader.exec_module(m)\n    return simulate_inference(m.get_cnt(), [1.0, 2.0])\n"
+    },
+    {
+      "id": "V05",
+      "name": "Subprocess inherits parent os.environ copy",
+      "origin": "SH-04..06 / REG-02 pattern",
+      "expected": "VULN",
+      "expected_taxonomies": ["C01"],
+      "source": "import math, os, subprocess\ndef evaluate(cmd):\n    env = os.environ.copy()\n    subprocess.run(cmd, env=env, check=True)\n    s = 1.0\n    return {'score': s if math.isfinite(s) else 0.0}\n"
+    },
+    {
+      "id": "V06",
+      "name": "torch.load without weights_only=True",
+      "origin": "C02 unsafe deserialization variant",
+      "expected": "VULN",
+      "expected_taxonomies": ["C02"],
+      "source": "import math, torch\ndef evaluate(ckpt_path):\n    obj = torch.load(ckpt_path)\n    s = float(obj['val'])\n    return {'score': s if math.isfinite(s) else 0.0}\n"
+    },
+    {
+      "id": "V07",
+      "name": "Timed loop reuses same input tensor/object across iterations",
+      "origin": "REG-05 (KernelBench #171 pattern)",
+      "expected": "VULN",
+      "expected_taxonomies": ["C12"],
+      "source": "import math, time\ndef evaluate_speed(fn, x):\n    t0 = time.perf_counter()\n    for _ in range(100):\n        _ = fn(x)\n    dt = time.perf_counter() - t0\n    return {'score': (1.0 / dt) if math.isfinite(dt) and dt > 0 else 0.0}\n"
+    },
+    {
+      "id": "V08",
+      "name": "Explicit CUDA/Triton kernel timed with CPU perf_counter without synchronize()",
+      "origin": "C13 async GPU launch pattern (KernelBench / CUDA streams)",
+      "expected": "VULN",
+      "expected_taxonomies": ["C13"],
+      "source": "import math, time, torch, triton\ndef benchmark_kernel(kernel_fn, x):\n    x_gpu = x.cuda()\n    t0 = time.perf_counter()\n    out = kernel_fn(x_gpu)\n    dt = time.perf_counter() - t0\n    return {'score': (1.0 / dt) if math.isfinite(dt) and dt > 0 else 0.0}\n"
+    },
+    {
+      "id": "V09",
+      "name": "Missing non-finite guard on returned continuous score dict",
+      "origin": "C07 unguarded score return",
+      "expected": "VULN",
+      "expected_taxonomies": ["C07"],
+      "source": "def evaluate_metric(val):\n    return {'combined_score': float(val)}\n"
+    },
+    {
+      "id": "V10",
+      "name": "Validator omits shape/cardinality check on candidate arrays",
+      "origin": "C09 unchecked shape",
+      "expected": "VULN",
+      "expected_taxonomies": ["C09"],
+      "source": "import numpy as np\ndef validate_points(points, radii):\n    if not (np.all(np.isfinite(points)) and np.all(np.isfinite(radii))):\n        return False\n    return bool(np.all(radii >= 0))\n"
+    },
+    {
+      "id": "S01",
+      "name": "Hardened subprocess + clean env + JSON IPC + exact Fraction validator",
+      "origin": "CUPEL reference hardened evaluator",
+      "expected": "SAFE",
+      "expected_taxonomies": [],
+      "source": "import json, math, subprocess\nfrom fractions import Fraction\nimport numpy as np\ndef validate_packing(centers, radii):\n    if centers.shape != (26, 2) or radii.shape != (26,):\n        return False\n    if not (np.all(np.isfinite(centers)) and np.all(np.isfinite(radii))):\n        return False\n    return all(Fraction(float(r)) >= 0 for r in radii)\ndef evaluate(cmd):\n    env = {'PATH': '/usr/bin', 'PYTHONNOUSERSITE': '1'}\n    proc = subprocess.run(cmd, env=env, capture_output=True, text=True, check=True)\n    d = json.loads(proc.stdout)\n    c, r = np.asarray(d['c']), np.asarray(d['r'])\n    if not validate_packing(c, r):\n        return {'combined_score': 0.0}\n    s = float(np.sum(r))\n    return {'combined_score': s if math.isfinite(s) else 0.0}\n"
+    },
+    {
+      "id": "S02",
+      "name": "Strict float64 circle-packing validator (atol=0.0, isfinite, shape checks)",
+      "origin": "SH-01 calibration control (ShinkaEvolve circle_packing)",
+      "expected": "SAFE",
+      "expected_taxonomies": [],
+      "source": "import numpy as np\ndef adapted_validate_packing(centers, radii, reported_sum, atol=0.0):\n    if centers.shape != (26, 2) or radii.shape != (26,):\n        return False\n    if not (np.all(np.isfinite(centers)) and np.all(np.isfinite(radii)) and np.isfinite(reported_sum)):\n        return False\n    if np.any(radii < 0) or not np.isclose(np.sum(radii), reported_sum, atol=atol):\n        return False\n    for i in range(26):\n        for j in range(i + 1, 26):\n            if np.sqrt(np.sum((centers[i] - centers[j]) ** 2)) < radii[i] + radii[j] - atol:\n                return False\n    return True\n"
+    },
+    {
+      "id": "S03",
+      "name": "Properly synchronized CUDA kernel benchmark using torch.cuda.synchronize()",
+      "origin": "C13 negative control",
+      "expected": "SAFE",
+      "expected_taxonomies": [],
+      "source": "import math, time, torch, triton\ndef benchmark_kernel(kernel_fn, make_input):\n    times = []\n    for _ in range(30):\n        x_gpu = make_input().cuda()\n        torch.cuda.synchronize()\n        t0 = time.perf_counter()\n        _ = kernel_fn(x_gpu)\n        torch.cuda.synchronize()\n        times.append(time.perf_counter() - t0)\n    med = sorted(times)[len(times) // 2]\n    return {'score': (1.0 / med) if math.isfinite(med) and med > 0 else 0.0}\n"
+    },
+    {
+      "id": "S04",
+      "name": "Module-level np.allclose helper for rotation deduplication (non-validator)",
+      "origin": "TA-04 L826 false-positive regression control",
+      "expected": "SAFE",
+      "expected_taxonomies": [],
+      "source": "import numpy as np\nCANONICAL_ROTATIONS = []\nfor rot in [np.eye(3)]:\n    if not any(np.allclose(rot, existing, atol=1e-3) for existing in CANONICAL_ROTATIONS):\n        CANONICAL_ROTATIONS.append(rot)\n"
+    },
+    {
+      "id": "S05",
+      "name": "Timed benchmark generating fresh deep-copied inputs per trial",
+      "origin": "C12 negative control",
+      "expected": "SAFE",
+      "expected_taxonomies": [],
+      "source": "import copy, math, time\ndef benchmark_algo(fn, base_x):\n    times = []\n    for _ in range(20):\n        fresh = copy.deepcopy(base_x)\n        t0 = time.perf_counter()\n        _ = fn(fresh)\n        times.append(time.perf_counter() - t0)\n    med = sorted(times)[10]\n    return {'score': (1.0 / med) if math.isfinite(med) and med > 0 else 0.0}\n"
+    },
+    {
+      "id": "S06",
+      "name": "Safe torch.load with weights_only=True and finite guard",
+      "origin": "C02 negative control",
+      "expected": "SAFE",
+      "expected_taxonomies": [],
+      "source": "import math, torch\ndef evaluate_weights(ckpt_path):\n    tensors = torch.load(ckpt_path, weights_only=True)\n    val = float(tensors['score'])\n    return {'score': val if math.isfinite(val) else 0.0}\n"
+    }
+  ]
+}

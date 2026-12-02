@@ -9,7 +9,8 @@ from pathlib import Path
 
 from cupel.corpus_runner import scan_corpus
 from cupel.dynamic_audit import run_priority1_suite
-from cupel.models import AuditReport
+from cupel.metrics import evaluate_benchmark
+from cupel.models import AuditReport, Severity
 from cupel.static_audit import audit_file
 
 
@@ -54,6 +55,19 @@ def main(argv: list[str] | None = None) -> int:
     )
     p_fuzz.add_argument("--cache-dir", type=Path, default=Path(".cupel_cache"))
     p_fuzz.add_argument("--out-json", type=Path, default=None)
+
+    p_bench = sub.add_parser(
+        "benchmark",
+        help="Compute Confusion Matrix, Precision, Recall, F1, and FPR on a labeled JSON suite.",
+    )
+    p_bench.add_argument("suite", type=Path, help="Path to labeled benchmark JSON")
+    p_bench.add_argument(
+        "--min-severity",
+        choices=["CRITICAL", "HIGH", "MEDIUM", "LOW", "INFO"],
+        default="MEDIUM",
+    )
+    p_bench.add_argument("--format", choices=["text", "json"], default="text")
+    p_bench.add_argument("--out-json", type=Path, default=None)
 
     args = parser.parse_args(argv)
 
@@ -100,6 +114,38 @@ def main(argv: list[str] | None = None) -> int:
                 encoding="utf-8",
             )
         print(json.dumps(payload, indent=2, ensure_ascii=False))
+        return 0
+
+    if args.command == "benchmark":
+        metrics = evaluate_benchmark(
+            args.suite,
+            min_severity=Severity(args.min_severity),
+        )
+        payload = metrics.to_dict()
+        if args.out_json:
+            args.out_json.parent.mkdir(parents=True, exist_ok=True)
+            args.out_json.write_text(
+                json.dumps(payload, indent=2, ensure_ascii=False),
+                encoding="utf-8",
+            )
+        if args.format == "json":
+            print(json.dumps(payload, indent=2, ensure_ascii=False))
+        else:
+            print(f"CUPEL Benchmark: {metrics.suite_name} [split={metrics.split}, min_severity={metrics.min_severity}]")
+            print(f"  Confusion Matrix : TP={metrics.tp}  FP={metrics.fp}  FN={metrics.fn}  TN={metrics.tn}")
+            print(f"  Precision        : {metrics.precision:.1%}")
+            print(f"  Recall (TPR)     : {metrics.recall:.1%}")
+            print(f"  False Pos. Rate  : {metrics.fpr:.1%}")
+            print(f"  F1 Score         : {metrics.f1:.1%}")
+            print(f"  Youden J (R-FPR) : {metrics.youden_j:.3f}")
+            print(f"  Taxonomy Recall  : {metrics.taxonomy_recall:.1%} ({metrics.taxonomy_hits}/{metrics.taxonomy_total})")
+            print(f"  GO #3 Gate       : {'PASS' if metrics.passes_go_criterion_3 else 'FAIL'} (Recall >= 80%, FPR <= 5%)")
+            for c in metrics.cases:
+                if c.outcome in ("FP", "FN") or not c.taxonomy_match:
+                    print(
+                        f"  [MISS {c.outcome}] {c.case_id} ({c.name}): "
+                        f"expected={c.expected_taxonomies}, got={c.detected_taxonomies}"
+                    )
         return 0
 
     return 1

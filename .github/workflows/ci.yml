@@ -20,7 +20,9 @@ jobs:
         env:
           PYTHONPATH: src
         run: python -m unittest discover -s tests -v
-      - name: Smoke test CLI
+      - name: Smoke test CLI & regression benchmark
         env:
           PYTHONPATH: src
-        run: python -m cupel.cli audit tests/test_static_audit.py --format json > /dev/null
+        run: |
+          python -m cupel.cli audit tests/test_static_audit.py --format json > /dev/null
+          python -m cupel.cli benchmark corpus/regression-v0.json
