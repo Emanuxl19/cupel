@@ -8,8 +8,8 @@
 #>
 [CmdletBinding()]
 param(
-    [double]$MinLineCoverage = 79.0,
-    [double]$MinBranchCoverage = 70.0,
+    [double]$MinLineCoverage = 81.0,
+    [double]$MinBranchCoverage = 72.0,
     [switch]$SkipFormatCheck
 )
 

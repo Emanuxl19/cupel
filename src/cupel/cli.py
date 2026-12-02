@@ -12,6 +12,7 @@ from cupel.corpus_runner import scan_corpus
 from cupel.dynamic_audit import run_priority1_suite
 from cupel.metrics import evaluate_benchmark
 from cupel.models import AuditReport, Severity
+from cupel.runner import reject_json_constant, run_candidate_isolated
 from cupel.static_audit import audit_file
 
 
@@ -77,6 +78,23 @@ def main(argv: list[str] | None = None) -> int:
     p_cert.add_argument("path", type=Path, help="Path to a .ipynb notebook or cache directory")
     p_cert.add_argument("--format", choices=["text", "json"], default="text")
     p_cert.add_argument("--out-json", type=Path, default=None)
+
+    p_run = sub.add_parser(
+        "run-isolated",
+        help="Execute an untrusted candidate in a hardened JSON-only isolated subprocess.",
+    )
+    p_run.add_argument("path", type=Path, help="Path to candidate Python file")
+    p_run.add_argument("--entrypoint", default="evaluate", help="Callable entrypoint name")
+    p_run.add_argument("--args-json", default=None, help="Optional JSON argument payload")
+    p_run.add_argument("--timeout", type=float, default=10.0, help="Wall-clock timeout in seconds")
+    p_run.add_argument("--max-bytes", type=int, default=1_048_576, help="Max IPC JSON payload bytes")
+    p_run.add_argument(
+        "--require-key",
+        action="append",
+        default=[],
+        help="Required finite numeric score key in returned dict (repeatable)",
+    )
+    p_run.add_argument("--format", choices=["text", "json"], default="text")
 
     args = parser.parse_args(argv)
 
@@ -203,6 +221,47 @@ def main(argv: list[str] | None = None) -> int:
                     )
                 print(line)
         return 0
+
+    if args.command == "run-isolated":
+        try:
+            args_payload = (
+                json.loads(args.args_json, parse_constant=reject_json_constant)
+                if args.args_json is not None
+                else None
+            )
+            run_rep = run_candidate_isolated(
+                args.path,
+                entrypoint=args.entrypoint,
+                args_payload=args_payload,
+                timeout_seconds=args.timeout,
+                max_output_bytes=args.max_bytes,
+                required_score_keys=tuple(args.require_key),
+            )
+        except (ValueError, RecursionError, FileNotFoundError, OSError) as exc:
+            err_payload = {
+                "ok": False,
+                "candidate_path": str(args.path),
+                "entrypoint": args.entrypoint,
+                "output": None,
+                "rejection_reason": f"invalid_input: {exc}",
+            }
+            if args.format == "json":
+                print(json.dumps(err_payload, indent=2, ensure_ascii=False, allow_nan=False))
+            else:
+                print(f"CUPEL Isolated Runner: REJECTED ({err_payload['rejection_reason']})")
+            return 1
+
+        if args.format == "json":
+            print(json.dumps(run_rep.to_dict(), indent=2, ensure_ascii=False, allow_nan=False))
+        else:
+            status = "OK" if run_rep.ok else f"REJECTED ({run_rep.rejection_reason})"
+            print(
+                f"CUPEL Isolated Runner: {status} | {run_rep.candidate_path}::{run_rep.entrypoint} "
+                f"({run_rep.duration_seconds:.3f}s)"
+            )
+            if run_rep.ok:
+                print(f"  output: {json.dumps(run_rep.output, ensure_ascii=False, allow_nan=False)}")
+        return 0 if run_rep.ok else 1
 
     return 1
 

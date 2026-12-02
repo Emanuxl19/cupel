@@ -20,6 +20,9 @@ PYTHONPATH=src python -m cupel.cli audit path/to/evaluator.py --format json
 # Certify & repair geometric constructions in exact/interval arithmetic — Layer 3
 PYTHONPATH=src python -m cupel.cli certify path/to/notebook.ipynb
 
+# Execute an untrusted candidate in a hardened JSON-only isolated subprocess
+PYTHONPATH=src python -m cupel.cli run-isolated path/to/candidate.py --entrypoint solve --require-key score --format json
+
 # Run formal regression benchmark (Precision, Recall, F1, FPR)
 PYTHONPATH=src python -m cupel.cli benchmark corpus/regression-v0.json
 

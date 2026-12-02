@@ -161,6 +161,27 @@ class TestCupelArchitecture(unittest.TestCase):
             f"cupel.certifier must never call dynamic execution primitives: {calls & FORBIDDEN_EXEC_CALLS}",
         )
 
+    def test_runner_trust_boundary(self) -> None:
+        runner_path = SRC_ROOT / "runner.py"
+        self.assertTrue(runner_path.exists(), "cupel.runner must exist in src/cupel/")
+        external, internal = _parse_imports(runner_path)
+        self.assertTrue(
+            internal <= {"sandbox"},
+            f"cupel.runner may only import cupel.sandbox, got: {internal}",
+        )
+        forbidden_deser = {"pickle", "dill", "marshal", "ctypes", "importlib"}
+        self.assertEqual(
+            external & forbidden_deser,
+            set(),
+            f"cupel.runner violates JSON-only IPC trust boundary: {external & forbidden_deser}",
+        )
+        calls = _find_direct_calls(runner_path)
+        self.assertEqual(
+            calls & FORBIDDEN_EXEC_CALLS,
+            set(),
+            f"cupel.runner host must never call dynamic execution primitives: {calls & FORBIDDEN_EXEC_CALLS}",
+        )
+
     def test_non_cli_modules_do_not_import_cli(self) -> None:
         for name, path in _module_files().items():
             if name == "cli":
