@@ -141,7 +141,8 @@ def score_case_reports(
 
         triggered = [f for f in rep.findings if f.severity.rank >= min_severity.rank]
         predicted = "VULN" if triggered else "SAFE"
-        det_tax = sorted({f.taxonomy for f in triggered})
+        det_tax_set = {f.taxonomy for f in triggered}
+        det_tax = sorted(det_tax_set)
         det_rules = sorted({f.rule_id for f in triggered})
 
         if expected == "VULN" and predicted == "VULN":
@@ -160,7 +161,7 @@ def score_case_reports(
             raise ValueError(f"Invalid expected label {expected!r} in case {cid}")
 
         if expected_tax:
-            hits_here = sum(1 for t in expected_tax if t in det_tax)
+            hits_here = sum(1 for t in expected_tax if t in det_tax_set)
             tax_hits += hits_here
             tax_total += len(expected_tax)
             tax_match = hits_here == len(expected_tax)
@@ -203,16 +204,28 @@ def evaluate_benchmark(
 ) -> ConfusionMetrics:
     p = Path(suite_path)
     data = json.loads(p.read_text(encoding="utf-8"))
+    if not isinstance(data, dict) or not isinstance(data.get("cases"), list):
+        raise ValueError("Benchmark suite must be a JSON object with a 'cases' list.")
     suite_name = data.get("suite_name", p.stem)
     split = data.get("split", "unknown")
+    base_dir = p.parent.resolve()
 
     evaluated: list[tuple[dict[str, Any], AuditReport]] = []
-    for item in data["cases"]:
+    for idx, item in enumerate(data["cases"]):
+        if not isinstance(item, dict) or not isinstance(item.get("id"), str):
+            raise ValueError(f"Benchmark case #{idx} must be a dict with string 'id'.")
         cid = item["id"]
         if "source" in item:
+            if not isinstance(item["source"], str):
+                raise ValueError(f"Case {cid} field 'source' must be a string.")
             rep = audit_source(item["source"], target=f"{cid}.py", target_id=cid)
         elif "file" in item:
-            target_file = (p.parent / item["file"]).resolve()
+            rel = item["file"]
+            if not isinstance(rel, str) or not rel:
+                raise ValueError(f"Case {cid} field 'file' must be a non-empty string.")
+            target_file = (base_dir / rel).resolve()
+            if not target_file.is_relative_to(base_dir) or target_file == base_dir:
+                raise ValueError(f"Case {cid} file path escapes suite directory: {rel!r}")
             rep = audit_file(target_file, target_id=cid)
         else:
             raise ValueError(f"Case {cid} must define either 'source' or 'file'.")

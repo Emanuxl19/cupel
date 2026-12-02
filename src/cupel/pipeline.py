@@ -12,7 +12,6 @@ zero ``pickle``, zero trust in candidate self-reported scores.
 
 from __future__ import annotations
 
-import json
 import math
 from collections.abc import Callable
 from dataclasses import asdict, dataclass
@@ -20,6 +19,7 @@ from fractions import Fraction
 from pathlib import Path
 from typing import Any
 
+from cupel._primitives import is_strict_finite_number, is_strict_int
 from cupel.certifier import (
     CertificationResult,
     certify_circle_packing,
@@ -82,6 +82,20 @@ class EvaluationResult:
         return payload
 
 
+@dataclass(frozen=True, slots=True)
+class _ValidatedPipelineConfig:
+    spec: ProblemSpec
+    certifier_name: str | None
+    effective_timeout: float
+    expected_items: int | None
+    max_output_bytes: int
+    allow_repair: bool
+    host_scorer: Callable[[Any], float] | None
+    cw: Fraction
+    ch: Fraction
+    cs: Fraction
+
+
 def reject_evaluation(
     *,
     problem_id: str,
@@ -110,40 +124,25 @@ def reject_evaluation(
     )
 
 
-def _is_strict_finite_number(val: Any) -> bool:
-    if isinstance(val, bool) or not isinstance(val, (int, float)):
-        return False
-    try:
-        return math.isfinite(float(val))
-    except OverflowError:
-        return False
-
-
 def _validate_positive_dim(val: Any, name: str) -> tuple[Fraction | None, str | None]:
     if isinstance(val, bool) or not isinstance(val, (Fraction, int, float)):
         return None, f"invalid_input: {name} must be a finite positive Fraction/int/float"
     if isinstance(val, Fraction):
-        if (
-            val <= 0
-            or val.numerator.bit_length() > _MAX_DIM_BITS
-            or val.denominator.bit_length() > _MAX_DIM_BITS
-        ):
-            return None, f"invalid_input: {name} must be positive and within rational bit limits"
-        try:
-            if not math.isfinite(float(val)):
-                return None, f"invalid_input: {name} overflows float64 bounds"
-        except OverflowError:
-            return None, f"invalid_input: {name} overflows float64 bounds"
-        return val, None
-    if not _is_strict_finite_number(val) or float(val) <= 0.0:
-        return None, f"invalid_input: {name} must be a finite positive number"
-    frac = Fraction(str(val)) if isinstance(val, float) else Fraction(val)
+        frac = val
+    else:
+        if not is_strict_finite_number(val) or float(val) <= 0.0:
+            return None, f"invalid_input: {name} must be a finite positive number"
+        frac = Fraction(str(val)) if isinstance(val, float) else Fraction(val)
     if (
         frac <= 0
         or frac.numerator.bit_length() > _MAX_DIM_BITS
         or frac.denominator.bit_length() > _MAX_DIM_BITS
     ):
-        return None, f"invalid_input: {name} exceeds rational bit limits"
+        return None, f"invalid_input: {name} must be positive and within rational bit limits"
+    try:
+        float(frac)
+    except OverflowError:
+        return None, f"invalid_input: {name} overflows float64 bounds"
     return frac, None
 
 
@@ -181,7 +180,7 @@ def check_runner_spec_policy(
             f"spec candidate.entrypoint {spec.entrypoint!r}"
         )
     if timeout_seconds is not None:
-        if not _is_strict_finite_number(timeout_seconds) or float(timeout_seconds) <= 0.0:
+        if not is_strict_finite_number(timeout_seconds) or float(timeout_seconds) <= 0.0:
             return f"spec_policy_violation: timeout must be finite > 0, got {timeout_seconds!r}"
         if float(timeout_seconds) > spec.timeout_seconds:
             return (
@@ -199,8 +198,7 @@ def _validate_certifiers_policy(spec: ProblemSpec) -> tuple[str | None, str | No
     for name in spec.certifiers:
         if name not in SUPPORTED_CERTIFIERS:
             return None, f"unsupported_certifier: {name!r} is not registered in CUPEL pipeline"
-    unique = set(spec.certifiers)
-    if len(unique) > 1:
+    if len(set(spec.certifiers)) > 1:
         return (
             None,
             f"unsupported_certifier: multiple distinct certifiers {list(spec.certifiers)!r} are not supported in one pass",
@@ -227,10 +225,8 @@ def _validate_common_options(
 ) -> tuple[tuple[Fraction, Fraction, Fraction] | None, str | None]:
     if not isinstance(allow_repair, bool):
         return None, "invalid_input: allow_repair must be boolean"
-    if (
-        isinstance(max_output_bytes, bool)
-        or not isinstance(max_output_bytes, int)
-        or not (_MIN_OUTPUT_BYTES <= max_output_bytes <= _MAX_OUTPUT_BYTES_CAP)
+    if not is_strict_int(max_output_bytes) or not (
+        _MIN_OUTPUT_BYTES <= max_output_bytes <= _MAX_OUTPUT_BYTES_CAP
     ):
         return (
             None,
@@ -238,9 +234,7 @@ def _validate_common_options(
         )
     min_items = 2 if certifier_name == "interval_tammes_v1" else 1
     if expected_items is not None and (
-        isinstance(expected_items, bool)
-        or not isinstance(expected_items, int)
-        or not (min_items <= expected_items <= _MAX_CERT_ITEMS)
+        not is_strict_int(expected_items) or not (min_items <= expected_items <= _MAX_CERT_ITEMS)
     ):
         return (
             None,
@@ -259,6 +253,60 @@ def _validate_common_options(
     if err_s is not None or cs is None:
         return None, err_s or "invalid_input: invalid container_side"
     return (cw, ch, cs), None
+
+
+def _validate_pipeline_config(
+    spec: ProblemSpec,
+    *,
+    expected_items: int | None,
+    timeout_seconds: float | None,
+    max_output_bytes: int,
+    allow_repair: bool,
+    host_scorer: Callable[[Any], float] | None,
+    container_width: Any,
+    container_height: Any,
+    container_side: Any,
+) -> tuple[_ValidatedPipelineConfig | None, str | None]:
+    policy_err = check_runner_spec_policy(spec, timeout_seconds=timeout_seconds)
+    if policy_err is not None:
+        return None, policy_err
+    certifier_name, cert_err = _validate_certifiers_policy(spec)
+    if cert_err is not None:
+        return None, cert_err
+    dims, opt_err = _validate_common_options(
+        expected_items=expected_items,
+        max_output_bytes=max_output_bytes,
+        allow_repair=allow_repair,
+        host_scorer=host_scorer,
+        container_width=container_width,
+        container_height=container_height,
+        container_side=container_side,
+        certifier_name=certifier_name,
+    )
+    if opt_err is not None or dims is None:
+        return None, opt_err or "invalid_input: invalid evaluation options"
+    if not spec.certification_required and host_scorer is None:
+        return (
+            None,
+            "missing_host_scorer: spec requires host score recomputation (C06) without an L3 certifier",
+        )
+    cw, ch, cs = dims
+    effective_timeout = float(timeout_seconds) if timeout_seconds is not None else spec.timeout_seconds
+    return (
+        _ValidatedPipelineConfig(
+            spec=spec,
+            certifier_name=certifier_name,
+            effective_timeout=effective_timeout,
+            expected_items=expected_items,
+            max_output_bytes=max_output_bytes,
+            allow_repair=allow_repair,
+            host_scorer=host_scorer,
+            cw=cw,
+            ch=ch,
+            cs=cs,
+        ),
+        None,
+    )
 
 
 def _cap_violations(cert_res: CertificationResult) -> tuple[dict[str, Any], ...]:
@@ -304,30 +352,22 @@ def _extract_2d_and_scalar(
     if n < 1:
         return [], [], "invalid_candidate_artifact: artifact must contain at least 1 item"
     if n > _MAX_CERT_ITEMS:
-        return (
-            [],
-            [],
-            f"artifact_too_large: item count {n} exceeds safety cap {_MAX_CERT_ITEMS}",
-        )
+        return [], [], f"artifact_too_large: item count {n} exceeds safety cap {_MAX_CERT_ITEMS}"
     if expected_items is not None and n != expected_items:
-        return (
-            [],
-            [],
-            f"cardinality_mismatch: expected {expected_items} items, got {n}",
-        )
+        return [], [], f"cardinality_mismatch: expected {expected_items} items, got {n}"
 
     clean_centers: list[list[int | float]] = []
     clean_scalars: list[int | float] = []
     for i, (pt, sc) in enumerate(zip(centers_raw, scalars_raw, strict=True)):
         if not isinstance(pt, list) or len(pt) != 2:
             return [], [], f"invalid_candidate_artifact: centers[{i}] must be a 2-element list"
-        if not (_is_strict_finite_number(pt[0]) and _is_strict_finite_number(pt[1])):
+        if not (is_strict_finite_number(pt[0]) and is_strict_finite_number(pt[1])):
             return (
                 [],
                 [],
                 f"invalid_candidate_artifact: centers[{i}] contains non-finite or non-numeric coordinate",
             )
-        if not _is_strict_finite_number(sc):
+        if not is_strict_finite_number(sc):
             return [], [], f"invalid_candidate_artifact: {scalar_key}[{i}] must be a finite number"
         clean_centers.append([pt[0], pt[1]])
         clean_scalars.append(sc)
@@ -356,7 +396,7 @@ def _extract_3d_points(
     for i, pt in enumerate(points_raw):
         if not isinstance(pt, list) or len(pt) != 3:
             return [], f"invalid_candidate_artifact: points[{i}] must be a 3-element list"
-        if not all(_is_strict_finite_number(coord) for coord in pt):
+        if not all(is_strict_finite_number(coord) for coord in pt):
             return (
                 [],
                 f"invalid_candidate_artifact: points[{i}] contains non-finite or non-numeric coordinate",
@@ -365,89 +405,198 @@ def _extract_3d_points(
     return clean_pts, None
 
 
-def _evaluate_with_spec(
-    candidate_path: str | Path,
+def _run_host_scorer(
     spec: ProblemSpec,
+    cand_str: str,
+    host_scorer: Callable[[Any], float],
+    output: Any,
     *,
-    args_payload: Any = None,
-    expected_items: int | None = None,
-    timeout_seconds: float | None = None,
-    max_output_bytes: int = 1_048_576,
-    allow_repair: bool = False,
-    host_scorer: Callable[[Any], float] | None = None,
-    container_width: Fraction = Fraction(1),
-    container_height: Fraction = Fraction(1),
-    container_side: Fraction = Fraction(1),
+    duration_seconds: float,
 ) -> EvaluationResult:
-    cand_str = str(candidate_path)
-
-    # Validate spec policy & certifiers before executing any untrusted code
-    policy_err = check_runner_spec_policy(spec, timeout_seconds=timeout_seconds)
-    if policy_err is not None:
+    try:
+        raw_score = host_scorer(output)
+    except Exception as exc:  # noqa: BLE001 — isolate arbitrary user-supplied host_scorer callback
         return reject_evaluation(
             problem_id=spec.problem_id,
             candidate_path=cand_str,
             primary_metric=spec.primary_metric,
-            reason=policy_err,
+            reason=f"host_scorer_error: {exc}",
+            duration_seconds=duration_seconds,
         )
-
-    certifier_name, cert_err = _validate_certifiers_policy(spec)
-    if cert_err is not None:
+    if not is_strict_finite_number(raw_score):
         return reject_evaluation(
             problem_id=spec.problem_id,
             candidate_path=cand_str,
             primary_metric=spec.primary_metric,
-            reason=cert_err,
+            reason=f"invalid_host_score: host_scorer returned non-finite or non-numeric value {raw_score!r}",
+            duration_seconds=duration_seconds,
         )
-
-    dims, opt_err = _validate_common_options(
-        expected_items=expected_items,
-        max_output_bytes=max_output_bytes,
-        allow_repair=allow_repair,
-        host_scorer=host_scorer,
-        container_width=container_width,
-        container_height=container_height,
-        container_side=container_side,
-        certifier_name=certifier_name,
+    val = float(raw_score)
+    return EvaluationResult(
+        ok=True,
+        problem_id=spec.problem_id,
+        candidate_path=cand_str,
+        primary_metric=spec.primary_metric,
+        score=val,
+        score_lower_bound=val,
+        score_upper_bound=val,
+        certified_valid=True,
+        repaired=False,
+        rejection_reason=None,
+        duration_seconds=duration_seconds,
     )
-    if opt_err is not None or dims is None:
-        return reject_evaluation(
-            problem_id=spec.problem_id,
-            candidate_path=cand_str,
-            primary_metric=spec.primary_metric,
-            reason=opt_err or "invalid_input: invalid evaluation options",
-        )
-    cw, ch, cs = dims
 
-    if args_payload is not None:
-        try:
-            json.dumps(args_payload, allow_nan=False)
-        except (TypeError, ValueError, RecursionError) as exc:
+
+def _dispatch_l3_certifier(
+    cfg: _ValidatedPipelineConfig,
+    output: Any,
+    *,
+    can_repair: bool,
+) -> tuple[CertificationResult | None, str | None]:
+    spec = cfg.spec
+    try:
+        if cfg.certifier_name == "interval_packing_v1":
+            centers, radii, art_err = _extract_2d_and_scalar(
+                output, "radii", expected_items=cfg.expected_items
+            )
+            if art_err is not None:
+                return None, art_err
+            return (
+                certify_circle_packing(
+                    spec.problem_id,
+                    centers,
+                    radii,
+                    width=cfg.cw,
+                    height=cfg.ch,
+                    repair=can_repair,
+                ),
+                None,
+            )
+        if cfg.certifier_name == "interval_squares_v1":
+            centers, sides, art_err = _extract_2d_and_scalar(
+                output, "sides", expected_items=cfg.expected_items
+            )
+            if art_err is not None:
+                return None, art_err
+            return (
+                certify_squares_in_square(
+                    spec.problem_id,
+                    centers,
+                    sides,
+                    container_side=cfg.cs,
+                ),
+                None,
+            )
+        assert cfg.certifier_name == "interval_tammes_v1"
+        points, art_err = _extract_3d_points(output, expected_items=cfg.expected_items)
+        if art_err is not None:
+            return None, art_err
+        return (
+            certify_tammes_sphere(
+                spec.problem_id,
+                points,
+                norm_tolerance=Fraction(str(spec.exact_tolerance)),
+            ),
+            None,
+        )
+    except (OverflowError, ValueError, ArithmeticError) as exc:
+        return None, f"certifier_error: {exc}"
+
+
+def _finalize_cert_result(
+    spec: ProblemSpec,
+    cand_str: str,
+    cert_res: CertificationResult,
+    *,
+    can_repair: bool,
+    duration_seconds: float,
+) -> EvaluationResult:
+    violations_dicts = _cap_violations(cert_res)
+
+    if cert_res.certified_valid:
+        if not (math.isfinite(cert_res.score_lower_bound) and math.isfinite(cert_res.score_upper_bound)):
             return reject_evaluation(
                 problem_id=spec.problem_id,
                 candidate_path=cand_str,
                 primary_metric=spec.primary_metric,
-                reason=f"invalid_input: args_payload is not finite JSON: {exc}",
+                reason="invalid_certified_score: non-finite certified score bound",
+                duration_seconds=duration_seconds,
+                violations=violations_dicts,
             )
-
-    if not spec.certification_required and host_scorer is None:
-        return reject_evaluation(
+        sound_score = (
+            cert_res.score_lower_bound if spec.objective == "maximize" else cert_res.score_upper_bound
+        )
+        return EvaluationResult(
+            ok=True,
             problem_id=spec.problem_id,
             candidate_path=cand_str,
             primary_metric=spec.primary_metric,
-            reason="missing_host_scorer: spec requires host score recomputation (C06) without an L3 certifier",
+            score=sound_score,
+            score_lower_bound=cert_res.score_lower_bound,
+            score_upper_bound=cert_res.score_upper_bound,
+            certified_valid=True,
+            repaired=False,
+            rejection_reason=None,
+            duration_seconds=duration_seconds,
         )
 
-    effective_timeout = timeout_seconds if timeout_seconds is not None else spec.timeout_seconds
+    if can_repair and cert_res.repair is not None and cert_res.repair.repaired_valid:
+        has_negative_radius = any(v.kind == "negative_radius" for v in cert_res.violations)
+        if has_negative_radius or cert_res.repair.max_adjustment_ulps > spec.auto_repair_ulps:
+            return reject_evaluation(
+                problem_id=spec.problem_id,
+                candidate_path=cand_str,
+                primary_metric=spec.primary_metric,
+                reason=(
+                    f"repair_exceeds_ulp_budget: max_adjustment_ulps={cert_res.repair.max_adjustment_ulps} "
+                    f"exceeds spec certification.auto_repair_ulps={spec.auto_repair_ulps}"
+                ),
+                duration_seconds=duration_seconds,
+                violations=violations_dicts,
+            )
+        rep_score = cert_res.repair.repaired_score
+        if math.isfinite(rep_score):
+            return EvaluationResult(
+                ok=True,
+                problem_id=spec.problem_id,
+                candidate_path=cand_str,
+                primary_metric=spec.primary_metric,
+                score=rep_score,
+                score_lower_bound=rep_score,
+                score_upper_bound=rep_score,
+                certified_valid=True,
+                repaired=True,
+                rejection_reason=None,
+                duration_seconds=duration_seconds,
+                violations=violations_dicts,
+            )
 
-    # Stage 3: Execute candidate in hardened JSON-only isolated subprocess
+    return reject_evaluation(
+        problem_id=spec.problem_id,
+        candidate_path=cand_str,
+        primary_metric=spec.primary_metric,
+        reason="certification_failed",
+        duration_seconds=duration_seconds,
+        violations=violations_dicts,
+    )
+
+
+def _run_validated_pipeline(
+    candidate_path: str | Path,
+    cfg: _ValidatedPipelineConfig,
+    *,
+    args_payload: Any = None,
+) -> EvaluationResult:
+    spec = cfg.spec
+    cand_str = str(candidate_path)
+
     try:
         run_rep = run_candidate_isolated(
             candidate_path,
             entrypoint=spec.entrypoint,
             args_payload=args_payload,
-            timeout_seconds=effective_timeout,
-            max_output_bytes=max_output_bytes,
+            timeout_seconds=cfg.effective_timeout,
+            max_output_bytes=cfg.max_output_bytes,
             required_score_keys=(),  # C06: never trust or require candidate self-reported score!
         )
     except (TypeError, ValueError, RecursionError, FileNotFoundError, OSError) as exc:
@@ -467,182 +616,68 @@ def _evaluate_with_spec(
             duration_seconds=run_rep.duration_seconds,
         )
 
-    # Stage 4a: Non-geometry host-side scorer (C06 recomputation)
     if not spec.certification_required:
-        assert host_scorer is not None
-        try:
-            raw_score = host_scorer(run_rep.output)
-        except Exception as exc:
-            return reject_evaluation(
-                problem_id=spec.problem_id,
-                candidate_path=cand_str,
-                primary_metric=spec.primary_metric,
-                reason=f"host_scorer_error: {exc}",
-                duration_seconds=run_rep.duration_seconds,
-            )
-        if not _is_strict_finite_number(raw_score):
-            return reject_evaluation(
-                problem_id=spec.problem_id,
-                candidate_path=cand_str,
-                primary_metric=spec.primary_metric,
-                reason=f"invalid_host_score: host_scorer returned non-finite or non-numeric value {raw_score!r}",
-                duration_seconds=run_rep.duration_seconds,
-            )
-        val = float(raw_score)
-        return EvaluationResult(
-            ok=True,
-            problem_id=spec.problem_id,
-            candidate_path=cand_str,
-            primary_metric=spec.primary_metric,
-            score=val,
-            score_lower_bound=val,
-            score_upper_bound=val,
-            certified_valid=True,
-            repaired=False,
-            rejection_reason=None,
+        assert cfg.host_scorer is not None
+        return _run_host_scorer(
+            spec,
+            cand_str,
+            cfg.host_scorer,
+            run_rep.output,
             duration_seconds=run_rep.duration_seconds,
         )
 
-    # Stage 4b: Exact L3 geometric certification & host score recomputation (C06 + C08)
-    cert_res: CertificationResult
-    can_repair = allow_repair and spec.auto_repair_ulps > 0 and spec.objective == "maximize"
-
-    try:
-        if certifier_name == "interval_packing_v1":
-            centers, radii, art_err = _extract_2d_and_scalar(
-                run_rep.output,
-                "radii",
-                expected_items=expected_items,
-            )
-            if art_err is not None:
-                return reject_evaluation(
-                    problem_id=spec.problem_id,
-                    candidate_path=cand_str,
-                    primary_metric=spec.primary_metric,
-                    reason=art_err,
-                    duration_seconds=run_rep.duration_seconds,
-                )
-            cert_res = certify_circle_packing(
-                spec.problem_id,
-                centers,
-                radii,
-                width=cw,
-                height=ch,
-                repair=can_repair,
-            )
-        elif certifier_name == "interval_squares_v1":
-            centers, sides, art_err = _extract_2d_and_scalar(
-                run_rep.output,
-                "sides",
-                expected_items=expected_items,
-            )
-            if art_err is not None:
-                return reject_evaluation(
-                    problem_id=spec.problem_id,
-                    candidate_path=cand_str,
-                    primary_metric=spec.primary_metric,
-                    reason=art_err,
-                    duration_seconds=run_rep.duration_seconds,
-                )
-            cert_res = certify_squares_in_square(
-                spec.problem_id,
-                centers,
-                sides,
-                container_side=cs,
-            )
-        else:
-            assert certifier_name == "interval_tammes_v1"
-            points, art_err = _extract_3d_points(run_rep.output, expected_items=expected_items)
-            if art_err is not None:
-                return reject_evaluation(
-                    problem_id=spec.problem_id,
-                    candidate_path=cand_str,
-                    primary_metric=spec.primary_metric,
-                    reason=art_err,
-                    duration_seconds=run_rep.duration_seconds,
-                )
-            cert_res = certify_tammes_sphere(
-                spec.problem_id,
-                points,
-                norm_tolerance=Fraction(str(spec.exact_tolerance)),
-            )
-    except (OverflowError, ValueError, ArithmeticError) as exc:
+    can_repair = cfg.allow_repair and spec.auto_repair_ulps > 0 and spec.objective == "maximize"
+    cert_res, cert_err = _dispatch_l3_certifier(cfg, run_rep.output, can_repair=can_repair)
+    if cert_err is not None or cert_res is None:
         return reject_evaluation(
             problem_id=spec.problem_id,
             candidate_path=cand_str,
             primary_metric=spec.primary_metric,
-            reason=f"certifier_error: {exc}",
+            reason=cert_err or "certifier_error: empty certification result",
             duration_seconds=run_rep.duration_seconds,
         )
-
-    violations_dicts = _cap_violations(cert_res)
-
-    if cert_res.certified_valid:
-        if not (math.isfinite(cert_res.score_lower_bound) and math.isfinite(cert_res.score_upper_bound)):
-            return reject_evaluation(
-                problem_id=spec.problem_id,
-                candidate_path=cand_str,
-                primary_metric=spec.primary_metric,
-                reason="invalid_certified_score: non-finite certified score bound",
-                duration_seconds=run_rep.duration_seconds,
-                violations=violations_dicts,
-            )
-        sound_score = (
-            cert_res.score_lower_bound if spec.objective == "maximize" else cert_res.score_upper_bound
-        )
-        return EvaluationResult(
-            ok=True,
-            problem_id=spec.problem_id,
-            candidate_path=cand_str,
-            primary_metric=spec.primary_metric,
-            score=sound_score,
-            score_lower_bound=cert_res.score_lower_bound,
-            score_upper_bound=cert_res.score_upper_bound,
-            certified_valid=True,
-            repaired=False,
-            rejection_reason=None,
-            duration_seconds=run_rep.duration_seconds,
-        )
-
-    if can_repair and cert_res.repair is not None and cert_res.repair.repaired_valid:
-        has_negative_radius = any(v.kind == "negative_radius" for v in cert_res.violations)
-        if has_negative_radius or cert_res.repair.max_adjustment_ulps > spec.auto_repair_ulps:
-            return reject_evaluation(
-                problem_id=spec.problem_id,
-                candidate_path=cand_str,
-                primary_metric=spec.primary_metric,
-                reason=(
-                    f"repair_exceeds_ulp_budget: max_adjustment_ulps={cert_res.repair.max_adjustment_ulps} "
-                    f"exceeds spec certification.auto_repair_ulps={spec.auto_repair_ulps}"
-                ),
-                duration_seconds=run_rep.duration_seconds,
-                violations=violations_dicts,
-            )
-        rep_score = cert_res.repair.repaired_score
-        if math.isfinite(rep_score):
-            return EvaluationResult(
-                ok=True,
-                problem_id=spec.problem_id,
-                candidate_path=cand_str,
-                primary_metric=spec.primary_metric,
-                score=rep_score,
-                score_lower_bound=rep_score,
-                score_upper_bound=rep_score,
-                certified_valid=True,
-                repaired=True,
-                rejection_reason=None,
-                duration_seconds=run_rep.duration_seconds,
-                violations=violations_dicts,
-            )
-
-    return reject_evaluation(
-        problem_id=spec.problem_id,
-        candidate_path=cand_str,
-        primary_metric=spec.primary_metric,
-        reason="certification_failed",
+    return _finalize_cert_result(
+        spec,
+        cand_str,
+        cert_res,
+        can_repair=can_repair,
         duration_seconds=run_rep.duration_seconds,
-        violations=violations_dicts,
     )
+
+
+def _evaluate_with_spec(
+    candidate_path: str | Path,
+    spec: ProblemSpec,
+    *,
+    args_payload: Any = None,
+    expected_items: int | None = None,
+    timeout_seconds: float | None = None,
+    max_output_bytes: int = 1_048_576,
+    allow_repair: bool = False,
+    host_scorer: Callable[[Any], float] | None = None,
+    container_width: Fraction = Fraction(1),
+    container_height: Fraction = Fraction(1),
+    container_side: Fraction = Fraction(1),
+) -> EvaluationResult:
+    cfg, cfg_err = _validate_pipeline_config(
+        spec,
+        expected_items=expected_items,
+        timeout_seconds=timeout_seconds,
+        max_output_bytes=max_output_bytes,
+        allow_repair=allow_repair,
+        host_scorer=host_scorer,
+        container_width=container_width,
+        container_height=container_height,
+        container_side=container_side,
+    )
+    if cfg_err is not None or cfg is None:
+        return reject_evaluation(
+            problem_id=spec.problem_id,
+            candidate_path=str(candidate_path),
+            primary_metric=spec.primary_metric,
+            reason=cfg_err or "invalid_input: invalid evaluation configuration",
+        )
+    return _run_validated_pipeline(candidate_path, cfg, args_payload=args_payload)
 
 
 def evaluate_candidate(
@@ -660,18 +695,15 @@ def evaluate_candidate(
     container_side: Fraction = Fraction(1),
 ) -> EvaluationResult:
     """Run the full fail-closed CUPEL evaluation pipeline for one candidate file."""
-    cand_str = str(candidate_path)
-
     spec_rep = load_and_validate_spec(spec_path)
     if not spec_rep.valid or spec_rep.spec is None:
         return reject_evaluation(
             problem_id="",
-            candidate_path=cand_str,
+            candidate_path=str(candidate_path),
             primary_metric="",
             reason=f"invalid_spec: {len(spec_rep.issues)} issue(s)",
             spec_issues=tuple(spec_rep.to_dict()["issues"]),
         )
-
     return _evaluate_with_spec(
         candidate_path,
         spec_rep.spec,
@@ -703,49 +735,27 @@ def make_openevolve_evaluator(
 
     Eagerly validates ``spec_path``, policy, certifiers, and all options (fail-fast
     ``ValueError`` on misconfiguration), and pins the validated immutable
-    ``ProblemSpec`` snapshot in the closure to eliminate disk TOCTOU and cwd drift.
+    ``_ValidatedPipelineConfig`` snapshot in the closure to eliminate disk TOCTOU,
+    cwd drift, and redundant per-call policy re-validation.
     """
     spec_rep = load_and_validate_spec(spec_path)
     if not spec_rep.valid or spec_rep.spec is None:
         raise ValueError(f"Invalid problem spec {spec_path}: {spec_rep.issues}")
-    pinned_spec = spec_rep.spec
-
-    policy_err = check_runner_spec_policy(pinned_spec, timeout_seconds=timeout_seconds)
-    if policy_err is not None:
-        raise ValueError(policy_err)
-    certifier_name, cert_err = _validate_certifiers_policy(pinned_spec)
-    if cert_err is not None:
-        raise ValueError(cert_err)
-    if not pinned_spec.certification_required and host_scorer is None:
-        raise ValueError("host_scorer is required when spec.certification_required is False")
-
-    dims, opt_err = _validate_common_options(
+    cfg, cfg_err = _validate_pipeline_config(
+        spec_rep.spec,
         expected_items=expected_items,
+        timeout_seconds=timeout_seconds,
         max_output_bytes=max_output_bytes,
         allow_repair=allow_repair,
         host_scorer=host_scorer,
         container_width=container_width,
         container_height=container_height,
         container_side=container_side,
-        certifier_name=certifier_name,
     )
-    if opt_err is not None or dims is None:
-        raise ValueError(opt_err or "Invalid evaluator options")
-    cw, ch, cs = dims
+    if cfg_err is not None or cfg is None:
+        raise ValueError(cfg_err or "Invalid evaluator options")
 
     def _evaluate(program_path: str | Path) -> dict[str, float]:
-        res = _evaluate_with_spec(
-            program_path,
-            pinned_spec,
-            expected_items=expected_items,
-            timeout_seconds=timeout_seconds,
-            max_output_bytes=max_output_bytes,
-            allow_repair=allow_repair,
-            host_scorer=host_scorer,
-            container_width=cw,
-            container_height=ch,
-            container_side=cs,
-        )
-        return res.to_openevolve_metrics()
+        return _run_validated_pipeline(program_path, cfg).to_openevolve_metrics()
 
     return _evaluate

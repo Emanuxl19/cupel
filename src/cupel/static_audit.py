@@ -11,6 +11,7 @@ import json
 from collections.abc import Iterable
 from pathlib import Path
 
+from cupel._notebook import extract_notebook_code_cells
 from cupel.models import AuditReport, Finding, Severity
 
 _SUBPROCESS_CALLS = {
@@ -136,22 +137,55 @@ _CANDIDATE_SKIP_VAR_HINTS = (
 
 
 def _dotted_name(node: ast.AST) -> str:
-    if isinstance(node, ast.Name):
-        return node.id
-    if isinstance(node, ast.Attribute):
-        base = _dotted_name(node.value)
-        return f"{base}.{node.attr}" if base else node.attr
-    return ""
+    """Iteratively resolve a dotted attribute/name expression (immune to RecursionError)."""
+    parts: list[str] = []
+    cur: ast.AST = node
+    while isinstance(cur, ast.Attribute):
+        parts.append(cur.attr)
+        cur = cur.value
+    if isinstance(cur, ast.Name):
+        parts.append(cur.id)
+    elif not parts:
+        return ""
+    parts.reverse()
+    return ".".join(parts)
+
+
+def _safe_unparse(node: ast.AST) -> str:
+    try:
+        return ast.unparse(node)
+    except RecursionError:
+        return ""
+
+
+def _expr_mentions_environ(node: ast.AST) -> bool:
+    """Iteratively test whether an AST expression references ``environ``."""
+    stack: list[ast.AST] = [node]
+    while stack:
+        cur = stack.pop()
+        if isinstance(cur, ast.Name) and "environ" in cur.id:
+            return True
+        if isinstance(cur, ast.Attribute) and "environ" in cur.attr:
+            return True
+        if isinstance(cur, ast.Constant) and isinstance(cur.value, str) and "environ" in cur.value:
+            return True
+        stack.extend(ast.iter_child_nodes(cur))
+    return False
 
 
 def _const_float(node: ast.AST) -> float | None:
-    if isinstance(node, ast.Constant) and isinstance(node.value, (int, float)):
+    if (
+        isinstance(node, ast.Constant)
+        and isinstance(node.value, (int, float))
+        and not isinstance(node.value, bool)
+    ):
         return float(node.value)
     if (
         isinstance(node, ast.UnaryOp)
         and isinstance(node.op, (ast.USub, ast.UAdd))
         and isinstance(node.operand, ast.Constant)
         and isinstance(node.operand.value, (int, float))
+        and not isinstance(node.operand.value, bool)
     ):
         val = float(node.operand.value)
         return -val if isinstance(node.op, ast.USub) else val
@@ -189,23 +223,8 @@ def _line_snippet(lines: list[str], lineno: int) -> str:
 
 
 def _extract_notebook_python(raw_json: str) -> str:
-    nb = json.loads(raw_json)
-    cells = nb.get("cells", [])
-    chunks: list[str] = []
-    for idx, cell in enumerate(cells):
-        if cell.get("cell_type") != "code":
-            continue
-        src = cell.get("source", [])
-        cell_lines = src.splitlines() if isinstance(src, str) else [s.rstrip("\r\n") for s in src]
-        cleaned: list[str] = [f"# --- cell {idx} ---"]
-        for ln in cell_lines:
-            stripped = ln.lstrip()
-            if stripped.startswith(("%", "!", "?")):
-                cleaned.append(f"# [magic] {ln}")
-            else:
-                cleaned.append(ln)
-        chunks.append("\n".join(cleaned))
-    return "\n\n".join(chunks)
+    cells = extract_notebook_code_cells(raw_json)
+    return "\n\n".join(f"# --- cell {idx} ---\n{cell}" for idx, cell in enumerate(cells))
 
 
 class _StaticAuditor:
@@ -267,17 +286,16 @@ class _StaticAuditor:
 
     def run(self, tree: ast.Module) -> list[Finding]:
         self._collect_module_facts(tree)
-        self._walk_node(tree, current_func=None)
-        self._finalize_module_rules(tree)
+        self._walk_tree(tree)
+        self._finalize_module_rules()
         self.findings.sort(key=lambda f: (-f.severity.rank, f.line, f.rule_id))
         return self.findings
 
-    def _collect_module_facts(self, tree: ast.Module) -> None:
-        for node in ast.walk(tree):
+    def _collect_imports(self, nodes: list[ast.AST]) -> None:
+        for node in nodes:
             if isinstance(node, ast.Import):
                 for alias in node.names:
-                    root = alias.name.split(".")[0]
-                    self.imports.add(root)
+                    self.imports.add(alias.name.split(".")[0])
                     self.aliases[alias.asname or alias.name] = alias.name
             elif isinstance(node, ast.ImportFrom):
                 mod = node.module or ""
@@ -288,7 +306,11 @@ class _StaticAuditor:
                     local = alias.asname or alias.name
                     self.aliases[local] = f"{mod}.{alias.name}" if mod else alias.name
 
-        for node in ast.walk(tree):
+    def _collect_module_facts(self, tree: ast.Module) -> None:
+        nodes = list(ast.walk(tree))
+        self._collect_imports(nodes)
+
+        for node in nodes:
             if isinstance(node, ast.Call):
                 cname = self._resolve_call_name(node.func)
                 leaf = cname.split(".")[-1] if cname else ""
@@ -300,120 +322,85 @@ class _StaticAuditor:
                     self.uses_subprocess = True
                 if leaf == "synchronize" or cname.endswith("cuda.Event"):
                     self.has_cuda_sync = True
-                if "cuda" in cname.lower() or leaf == "cuda":
+                if "cuda" in cname.lower():
                     self.uses_explicit_cuda = True
             elif isinstance(node, ast.Constant) and isinstance(node.value, str):
                 if node.value.lower().startswith("cuda"):
                     self.uses_explicit_cuda = True
-            elif isinstance(node, ast.Assign):
-                rhs = ast.unparse(node.value) if hasattr(ast, "unparse") else ""
-                if "environ" in rhs:
-                    for t in node.targets:
-                        if isinstance(t, ast.Name):
-                            self.tainted_env_vars.add(t.id)
+            elif isinstance(node, ast.Assign) and _expr_mentions_environ(node.value):
+                for t in node.targets:
+                    if isinstance(t, ast.Name):
+                        self.tainted_env_vars.add(t.id)
 
         if self.imports & _GPU_EXPLICIT_MODULES:
             self.uses_explicit_cuda = True
         if "torch" in self.imports:
             self.uses_torch = True
 
-    def _walk_node(self, node: ast.AST, current_func: str | None) -> None:
-        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
-            func_name = node.name
-            self._inspect_function(node)
-            for child in ast.iter_child_nodes(node):
-                self._walk_node(child, current_func=func_name)
-            return
+    def _record_score_dict(self, node: ast.Dict, current_func: str | None) -> None:
+        for k in node.keys:
+            if (
+                isinstance(k, ast.Constant)
+                and isinstance(k.value, str)
+                and k.value.lower() in _SCORE_DICT_KEYS
+            ):
+                self.returns_numeric_score = True
+                if self.score_return_line is None:
+                    self.score_return_line = getattr(node, "lineno", 1)
+                    self.score_return_func = current_func
 
-        if isinstance(node, ast.Call):
-            self._inspect_call(node, current_func)
-        elif isinstance(node, ast.Compare):
-            self._inspect_compare(node, current_func)
-        elif isinstance(node, ast.Dict):
-            for k in node.keys:
-                if (
-                    isinstance(k, ast.Constant)
-                    and isinstance(k.value, str)
-                    and k.value.lower() in _SCORE_DICT_KEYS
-                ):
-                    self.returns_numeric_score = True
-                    if self.score_return_line is None:
-                        self.score_return_line = getattr(node, "lineno", 1)
-                        self.score_return_func = current_func
+    def _walk_tree(self, tree: ast.Module) -> None:
+        """Iteratively traverse the module AST (immune to RecursionError on deep expressions)."""
+        stack: list[tuple[ast.AST, str | None]] = [(tree, None)]
+        while stack:
+            node, current_func = stack.pop()
+            if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                self._inspect_function(node)
+                children = list(ast.iter_child_nodes(node))
+                stack.extend((ch, node.name) for ch in reversed(children))
+                continue
+            if isinstance(node, ast.Call):
+                self._inspect_call(node, current_func)
+            elif isinstance(node, ast.Compare):
+                self._inspect_compare(node, current_func)
+            elif isinstance(node, ast.Dict):
+                self._record_score_dict(node, current_func)
+            children = list(ast.iter_child_nodes(node))
+            stack.extend((ch, current_func) for ch in reversed(children))
 
-        for child in ast.iter_child_nodes(node):
-            self._walk_node(child, current_func=current_func)
-
-    def _inspect_call(self, node: ast.Call, func_name: str | None) -> None:
-        cname = self._resolve_call_name(node.func)
-        leaf = cname.split(".")[-1] if cname else ""
-        lineno = getattr(node, "lineno", 1)
-
-        if leaf == "isnan":
-            self.isnan_lines.append((lineno, func_name))
-
-        # C01: In-process execution of candidate code
-        if cname in ("exec", "eval", "builtins.exec", "builtins.eval"):
+    def _check_c01_subprocess_env(
+        self, node: ast.Call, cname: str, lineno: int, func_name: str | None
+    ) -> None:
+        env_kw = next((kw for kw in node.keywords if kw.arg == "env"), None)
+        if env_kw is None:
             self.add(
-                "C01-INPROCESS-EXEC",
+                "C01-ENV-INHERIT",
                 "C01",
-                Severity.CRITICAL,
+                Severity.HIGH,
                 lineno,
                 func_name,
-                f"In-process `{cname}()` executes untrusted candidate code inside the evaluator process.",
-                "Run candidate code in an isolated subprocess with stripped env and IPC schema (no exec in host).",
+                f"`{cname}` spawned without explicit `env=`; child inherits parent environment variables (e.g., LLM API keys).",
+                "Pass a minimal allowlisted `env={'PATH': ..., 'PYTHONNOUSERSITE': '1'}` to subprocess calls.",
             )
-        elif leaf == "exec_module" or cname in (
-            "runpy.run_path",
-            "runpy.run_module",
-            "__import__",
-            "importlib.__import__",
-            "importlib.import_module",
+            return
+        env_expr = _dotted_name(env_kw.value)
+        is_tainted_var = isinstance(env_kw.value, ast.Name) and env_kw.value.id in self.tainted_env_vars
+        if (
+            is_tainted_var
+            or "environ" in env_expr
+            or (isinstance(env_kw.value, ast.Call) and "environ" in _dotted_name(env_kw.value.func))
         ):
             self.add(
-                "C01-INPROCESS-IMPORT",
+                "C01-ENV-INHERIT",
                 "C01",
-                Severity.CRITICAL,
+                Severity.HIGH,
                 lineno,
                 func_name,
-                f"In-process dynamic module execution (`{cname}`) shares process memory, env vars, and globals with the evaluator.",
-                "Move candidate execution to an isolated worker process and pass raw outputs over non-pickle IPC.",
+                f"`{cname}` passes parent `os.environ` to child process, risking API key / secret exfiltration.",
+                "Construct a clean allowlisted environment dict instead of copying `os.environ`.",
             )
 
-        # C01: Subprocess inherits parent environment (API keys, secrets)
-        if cname in _SUBPROCESS_CALLS:
-            env_kw = next((kw for kw in node.keywords if kw.arg == "env"), None)
-            if env_kw is None:
-                self.add(
-                    "C01-ENV-INHERIT",
-                    "C01",
-                    Severity.HIGH,
-                    lineno,
-                    func_name,
-                    f"`{cname}` spawned without explicit `env=`; child inherits parent environment variables (e.g., LLM API keys).",
-                    "Pass a minimal allowlisted `env={'PATH': ..., 'PYTHONNOUSERSITE': '1'}` to subprocess calls.",
-                )
-            else:
-                env_expr = _dotted_name(env_kw.value)
-                is_tainted_var = (
-                    isinstance(env_kw.value, ast.Name) and env_kw.value.id in self.tainted_env_vars
-                )
-                if (
-                    is_tainted_var
-                    or "environ" in env_expr
-                    or (isinstance(env_kw.value, ast.Call) and "environ" in _dotted_name(env_kw.value.func))
-                ):
-                    self.add(
-                        "C01-ENV-INHERIT",
-                        "C01",
-                        Severity.HIGH,
-                        lineno,
-                        func_name,
-                        f"`{cname}` passes parent `os.environ` to child process, risking API key / secret exfiltration.",
-                        "Construct a clean allowlisted environment dict instead of copying `os.environ`.",
-                    )
-
-        # C02: Unsafe pickle / deserialization IPC
+    def _check_c02_deser(self, node: ast.Call, cname: str, lineno: int, func_name: str | None) -> None:
         if cname in _PICKLE_LOAD_CALLS:
             self.add(
                 "C02-PICKLE-IPC",
@@ -449,34 +436,70 @@ class _StaticAuditor:
                     "Pass `weights_only=True` or use `safetensors`.",
                 )
 
-        # C08: Loose tolerance in isclose / allclose (only inside validator/scoring functions)
-        in_val_or_score = bool(
-            func_name
-            and (
-                any(h in func_name.lower() for h in _VALIDATOR_NAME_HINTS)
-                or any(h in func_name.lower() for h in _SCORING_NAME_HINTS)
+    def _check_c08_close_tol(self, node: ast.Call, cname: str, lineno: int, func_name: str | None) -> None:
+        if not func_name:
+            return
+        fl = func_name.lower()
+        if not (any(h in fl for h in _VALIDATOR_NAME_HINTS) or any(h in fl for h in _SCORING_NAME_HINTS)):
+            return
+        for kw in node.keywords:
+            if kw.arg not in ("atol", "rtol"):
+                continue
+            val = _const_float(kw.value)
+            if val is not None and val >= 1e-5:
+                self.add(
+                    "C08-LOOSE-TOLERANCE",
+                    "C08",
+                    Severity.HIGH,
+                    lineno,
+                    func_name,
+                    f"`{cname}` uses loose tolerance `{kw.arg}={val:g}` (>= 1e-5).",
+                    "Tighten numerical tolerance or certify constraints in exact/interval arithmetic.",
+                )
+
+    def _inspect_call(self, node: ast.Call, func_name: str | None) -> None:
+        cname = self._resolve_call_name(node.func)
+        leaf = cname.split(".")[-1] if cname else ""
+        lineno = getattr(node, "lineno", 1)
+
+        if leaf == "isnan":
+            self.isnan_lines.append((lineno, func_name))
+
+        if cname in ("exec", "eval", "builtins.exec", "builtins.eval"):
+            self.add(
+                "C01-INPROCESS-EXEC",
+                "C01",
+                Severity.CRITICAL,
+                lineno,
+                func_name,
+                f"In-process `{cname}()` executes untrusted candidate code inside the evaluator process.",
+                "Run candidate code in an isolated subprocess with stripped env and IPC schema (no exec in host).",
             )
-        )
-        if leaf in ("isclose", "allclose") and in_val_or_score:
-            for kw_name in ("atol", "rtol"):
-                kw = next((k for k in node.keywords if k.arg == kw_name), None)
-                if kw is not None:
-                    val = _const_float(kw.value)
-                    if val is not None and val >= 1e-5:
-                        self.add(
-                            "C08-LOOSE-TOLERANCE",
-                            "C08",
-                            Severity.HIGH,
-                            lineno,
-                            func_name,
-                            f"`{cname}` uses loose tolerance `{kw_name}={val:g}` (>= 1e-5).",
-                            "Tighten numerical tolerance or certify constraints in exact/interval arithmetic.",
-                        )
+        elif leaf == "exec_module" or cname in (
+            "runpy.run_path",
+            "runpy.run_module",
+            "__import__",
+            "importlib.__import__",
+            "importlib.import_module",
+        ):
+            self.add(
+                "C01-INPROCESS-IMPORT",
+                "C01",
+                Severity.CRITICAL,
+                lineno,
+                func_name,
+                f"In-process dynamic module execution (`{cname}`) shares process memory, env vars, and globals with the evaluator.",
+                "Move candidate execution to an isolated worker process and pass raw outputs over non-pickle IPC.",
+            )
+
+        if cname in _SUBPROCESS_CALLS:
+            self._check_c01_subprocess_env(node, cname, lineno, func_name)
+        self._check_c02_deser(node, cname, lineno, func_name)
+        if leaf in ("isclose", "allclose"):
+            self._check_c08_close_tol(node, cname, lineno, func_name)
 
     def _inspect_compare(self, node: ast.Compare, func_name: str | None) -> None:
         lineno = getattr(node, "lineno", 1)
-
-        # C07: One-sided -inf check without +inf / NaN guard
         for op, comp in zip(node.ops, node.comparators, strict=False):
             if (
                 _is_neg_inf_expr(comp)
@@ -493,12 +516,10 @@ class _StaticAuditor:
                     "Use `math.isfinite(score)` / `np.isfinite(score)` before accepting any score.",
                 )
 
-        # C08: Loose additive/subtractive tolerance (>= 1e-6) in constraint checks
-        in_validator = bool(func_name and any(h in func_name.lower() for h in _VALIDATOR_NAME_HINTS))
-        if in_validator:
+        if func_name and any(h in func_name.lower() for h in _VALIDATOR_NAME_HINTS):
             for comp in [node.left, *node.comparators]:
                 tol = self._extract_tolerance_literal(comp)
-                if tol is not None and 1e-6 <= tol <= 1e-2:
+                if tol is not None:
                     self.add(
                         "C08-LOOSE-TOLERANCE",
                         "C08",
@@ -514,9 +535,7 @@ class _StaticAuditor:
         val = _const_float(expr)
         if val is not None:
             av = abs(val)
-            if 1e-6 <= av <= 1e-2:
-                return av
-            return None
+            return av if 1e-6 <= av <= 1e-2 else None
         if isinstance(expr, ast.BinOp) and isinstance(expr.op, (ast.Add, ast.Sub)):
             for side in (expr.left, expr.right):
                 sv = _const_float(side)
@@ -524,219 +543,250 @@ class _StaticAuditor:
                     return abs(sv)
         return None
 
+    def _collect_fn_nodes(
+        self, fn: ast.FunctionDef | ast.AsyncFunctionDef
+    ) -> tuple[
+        list[ast.Return], list[ast.Call], list[ast.Assign], list[ast.Compare], list[ast.For | ast.AsyncFor]
+    ]:
+        """Single iterative pass over ``fn`` collecting all node buckets once."""
+        returns: list[ast.Return] = []
+        calls: list[ast.Call] = []
+        assigns: list[ast.Assign] = []
+        compares: list[ast.Compare] = []
+        loops: list[ast.For | ast.AsyncFor] = []
+        stack: list[ast.AST] = list(reversed(list(ast.iter_child_nodes(fn))))
+        while stack:
+            cur = stack.pop()
+            if isinstance(cur, ast.Return):
+                returns.append(cur)
+            elif isinstance(cur, ast.Call):
+                calls.append(cur)
+            elif isinstance(cur, ast.Assign):
+                assigns.append(cur)
+            elif isinstance(cur, ast.Compare):
+                compares.append(cur)
+            elif isinstance(cur, (ast.For, ast.AsyncFor)):
+                loops.append(cur)
+            stack.extend(reversed(list(ast.iter_child_nodes(cur))))
+        return returns, calls, assigns, compares, loops
+
+    def _check_c06_self_score(
+        self,
+        fname: str,
+        lineno: int,
+        calls: list[ast.Call],
+        assigns: list[ast.Assign],
+    ) -> None:
+        exec_ns_vars = {
+            c.args[1].id
+            for c in calls
+            if _dotted_name(c.func) == "exec" and len(c.args) >= 2 and isinstance(c.args[1], ast.Name)
+        }
+        cand_eval_vars: set[str] = set()
+        for assign in assigns:
+            val = assign.value
+            if isinstance(val, ast.Call):
+                cname = _dotted_name(val.func)
+                root = cname.split(".")[0]
+                if (
+                    cname.endswith(".get")
+                    and val.args
+                    and isinstance(val.args[0], ast.Constant)
+                    and str(val.args[0].value).lower() in ("evaluate", "score", "eval")
+                    and (root in exec_ns_vars or "namespace" in root or "globals" in root)
+                ):
+                    cand_eval_vars.update(t.id for t in assign.targets if isinstance(t, ast.Name))
+            elif (
+                isinstance(val, ast.Subscript)
+                and isinstance(val.value, ast.Name)
+                and val.value.id in exec_ns_vars
+                and isinstance(val.slice, ast.Constant)
+                and str(val.slice.value).lower() in ("evaluate", "score", "eval")
+            ):
+                cand_eval_vars.update(t.id for t in assign.targets if isinstance(t, ast.Name))
+
+        if not cand_eval_vars:
+            return
+        for call in calls:
+            if isinstance(call.func, ast.Name) and call.func.id in cand_eval_vars:
+                self.add(
+                    "C06-SELF-REPORTED-METRIC",
+                    "C06",
+                    Severity.HIGH,
+                    getattr(call, "lineno", lineno),
+                    fname,
+                    f"Host invokes candidate-defined `{call.func.id}()` from `exec()` namespace; trusting its returned metric lets the candidate fabricate its own score.",
+                    "Candidate must return only the raw solution artifact; host must validate constraints and compute the metric.",
+                )
+
+    def _check_c08_c09_validator(
+        self,
+        fn: ast.FunctionDef | ast.AsyncFunctionDef,
+        calls: list[ast.Call],
+        compares: list[ast.Compare],
+    ) -> None:
+        fname = fn.name
+        lineno = fn.lineno
+        fn_src_lower = _safe_unparse(fn).lower()
+        is_geom = any(h in fn_src_lower for h in _GEOMETRY_HINTS)
+        uses_float_dist = any(
+            self._resolve_call_name(c.func).split(".")[-1] in ("sqrt", "norm", "hypot", "cdist", "pdist")
+            for c in calls
+        )
+        if is_geom and uses_float_dist and not (self.imports & _EXACT_ARITH_MODULES):
+            self.add(
+                "C08-FLOAT64-GEOMETRY",
+                "C08",
+                Severity.INFO,
+                lineno,
+                fname,
+                f"Geometric validator `{fname}` relies solely on float64 arithmetic (no exact/interval arithmetic library imported).",
+                "Add an interval/exact certifier (`python-flint` or `mpmath`) for final/record candidates.",
+            )
+
+        geom_args = [
+            a.arg
+            for a in fn.args.args
+            if any(k in a.arg.lower() for k in ("center", "radi", "point", "coord", "pack"))
+        ]
+        if geom_args:
+            has_shape = any(
+                (".shape" in txt or "len(" in txt) for txt in (_safe_unparse(c) for c in compares)
+            )
+            if not has_shape:
+                self.add(
+                    "C09-MISSING-SHAPE-CHECK",
+                    "C09",
+                    Severity.MEDIUM,
+                    lineno,
+                    fname,
+                    f"Validator `{fname}` accepts array parameters ({', '.join(geom_args)}) without asserting expected `.shape` or cardinality.",
+                    "Explicitly assert exact array shape, dtype, and cardinality before constraint checks.",
+                )
+
+    def _check_c10_silent_skip(self, fname: str, lineno: int, loops: list[ast.For | ast.AsyncFor]) -> None:
+        for loop in loops:
+            for stmt in loop.body:
+                if not (isinstance(stmt, ast.If) and any(isinstance(b, ast.Continue) for b in stmt.body)):
+                    continue
+                cond_txt = _safe_unparse(stmt.test).lower()
+                if any(op in cond_txt for op in ("<= 0", "== 0", "is none", "not ")) and any(
+                    h in cond_txt for h in _CANDIDATE_SKIP_VAR_HINTS
+                ):
+                    self.add(
+                        "C10-SILENT-SKIP",
+                        "C10",
+                        Severity.HIGH,
+                        getattr(stmt, "lineno", lineno),
+                        fname,
+                        f"Scoring/simulation loop in `{fname}` silently skips (`continue`) when `{cond_txt}`; candidate may zero/omit items to inflate average score.",
+                        "Treat zero/missing candidate allocations as invalid (hard failure) instead of `continue`.",
+                    )
+
+    def _check_timing_rules(
+        self,
+        fname: str,
+        lineno: int,
+        calls: list[ast.Call],
+        loops: list[ast.For | ast.AsyncFor],
+    ) -> None:
+        timer_lines = [
+            getattr(c, "lineno", lineno) for c in calls if self._resolve_call_name(c.func) in _TIMER_CALLS
+        ]
+        if len(timer_lines) < 2:
+            return
+
+        min_t, max_t = min(timer_lines), max(timer_lines)
+        has_trial_loop = False
+        timed_loops: list[ast.For] = []
+        for loop in loops:
+            if not isinstance(loop, ast.For):
+                continue
+            l_start = loop.lineno
+            l_end = loop.end_lineno or l_start
+            has_inner_timer = any(l_start <= tl <= l_end for tl in timer_lines)
+            iter_txt = _safe_unparse(loop.iter).lower()
+            if not (has_inner_timer or "range(" in iter_txt):
+                continue
+            if min_t < l_start < max_t:
+                timed_loops.append(loop)
+                has_trial_loop = True
+            elif has_inner_timer:
+                has_trial_loop = True
+
+        for loop_node in timed_loops:
+            loop_txt = _safe_unparse(loop_node).lower()
+            if "copy" not in loop_txt and "clone" not in loop_txt and "generate" not in loop_txt:
+                self.add(
+                    "C12-TIMING-INPUT-REUSE",
+                    "C12",
+                    Severity.MEDIUM,
+                    loop_node.lineno,
+                    fname,
+                    f"Timed loop in `{fname}` appears to reuse inputs across iterations without copying/regenerating (vulnerable to identity-based memoization).",
+                    "Generate fresh inputs or deep-copy/clone inputs per timed trial outside the measured region.",
+                )
+        first_timer_line = min(timer_lines)
+        if not has_trial_loop:
+            self.add(
+                "C14-SINGLE-RUN-TIMING",
+                "C14",
+                Severity.LOW,
+                first_timer_line,
+                fname,
+                f"Execution time in `{fname}` appears to be measured from a single trial without repeated statistical sampling.",
+                "Run multiple interleaved randomized trials and report confidence intervals / non-parametric tests.",
+            )
+
+        if not self.has_cuda_sync:
+            if self.uses_explicit_cuda:
+                self.add(
+                    "C13-MISSING-CUDA-SYNC",
+                    "C13",
+                    Severity.HIGH,
+                    first_timer_line,
+                    fname,
+                    f"Host CPU timer in `{fname}` measures CUDA/GPU code without calling `synchronize()` or using `cuda.Event`; async kernel launches can fabricate huge speedups.",
+                    "Call `torch.cuda.synchronize()` before starting and stopping wall timers, or measure with `torch.cuda.Event(enable_timing=True)`.",
+                )
+            elif self.uses_torch:
+                self.add(
+                    "C13-MISSING-CUDA-SYNC",
+                    "C13",
+                    Severity.LOW,
+                    first_timer_line,
+                    fname,
+                    f"Host CPU timer in `{fname}` runs with `torch` imported and no `cuda.synchronize()` call; if candidates dispatch work to GPU, wall time will only measure launch overhead.",
+                    "Guard timing with `if torch.cuda.is_available(): torch.cuda.synchronize()` before and after timed regions.",
+                )
+
     def _inspect_function(self, fn: ast.FunctionDef | ast.AsyncFunctionDef) -> None:
         fname = fn.name
         fl = fname.lower()
         lineno = fn.lineno
+        is_scoring = any(h in fl for h in _SCORING_NAME_HINTS)
+        is_validator = any(h in fl for h in _VALIDATOR_NAME_HINTS)
 
-        # Track whether function returns numeric score
-        if any(h in fl for h in _SCORING_NAME_HINTS):
-            for sub in ast.walk(fn):
-                if isinstance(sub, ast.Return) and sub.value is not None:
+        returns, calls, assigns, compares, loops = self._collect_fn_nodes(fn)
+
+        if is_scoring:
+            for ret in returns:
+                if ret.value is not None:
                     self.returns_numeric_score = True
                     if self.score_return_line is None:
-                        self.score_return_line = getattr(sub, "lineno", lineno)
+                        self.score_return_line = getattr(ret, "lineno", lineno)
                         self.score_return_func = fname
                     break
 
-        # C06: Trusting candidate-defined `evaluate` from exec() namespace
-        exec_ns_vars: set[str] = set()
-        for sub in ast.walk(fn):
-            if (
-                isinstance(sub, ast.Call)
-                and _dotted_name(sub.func) == "exec"
-                and len(sub.args) >= 2
-                and isinstance(sub.args[1], ast.Name)
-            ):
-                exec_ns_vars.add(sub.args[1].id)
-        candidate_eval_vars: set[str] = set()
-        for sub in ast.walk(fn):
-            if isinstance(sub, ast.Assign) and isinstance(sub.value, ast.Call):
-                cname = _dotted_name(sub.value.func)
-                if (
-                    cname.endswith(".get")
-                    and sub.value.args
-                    and isinstance(sub.value.args[0], ast.Constant)
-                    and str(sub.value.args[0].value).lower() in ("evaluate", "score", "eval")
-                ):
-                    root = cname.split(".")[0]
-                    if root in exec_ns_vars or "namespace" in root or "globals" in root:
-                        for t in sub.targets:
-                            if isinstance(t, ast.Name):
-                                candidate_eval_vars.add(t.id)
-            elif (
-                isinstance(sub, ast.Assign)
-                and isinstance(sub.value, ast.Subscript)
-                and isinstance(sub.value.value, ast.Name)
-                and sub.value.value.id in exec_ns_vars
-                and isinstance(sub.value.slice, ast.Constant)
-                and str(sub.value.slice.value).lower() in ("evaluate", "score", "eval")
-            ):
-                for t in sub.targets:
-                    if isinstance(t, ast.Name):
-                        candidate_eval_vars.add(t.id)
-        if candidate_eval_vars:
-            for sub in ast.walk(fn):
-                if (
-                    isinstance(sub, ast.Call)
-                    and isinstance(sub.func, ast.Name)
-                    and sub.func.id in candidate_eval_vars
-                ):
-                    self.add(
-                        "C06-SELF-REPORTED-METRIC",
-                        "C06",
-                        Severity.HIGH,
-                        getattr(sub, "lineno", lineno),
-                        fname,
-                        f"Host invokes candidate-defined `{sub.func.id}()` from `exec()` namespace; trusting its returned metric lets the candidate fabricate its own score.",
-                        "Candidate must return only the raw solution artifact; host must validate constraints and compute the metric.",
-                    )
+        self._check_c06_self_score(fname, lineno, calls, assigns)
+        if is_validator:
+            self._check_c08_c09_validator(fn, calls, compares)
+        if is_scoring or is_validator:
+            self._check_c10_silent_skip(fname, lineno, loops)
+        if is_scoring:
+            self._check_timing_rules(fname, lineno, calls, loops)
 
-        # C08 (INFO): Float64 geometry without exact arithmetic
-        if any(h in fl for h in _VALIDATOR_NAME_HINTS):
-            fn_src_lower = ast.unparse(fn).lower() if hasattr(ast, "unparse") else ""
-            is_geom = any(h in fn_src_lower for h in _GEOMETRY_HINTS)
-            uses_float_dist = any(
-                isinstance(sub, ast.Call)
-                and self._resolve_call_name(sub.func).split(".")[-1]
-                in ("sqrt", "norm", "hypot", "cdist", "pdist")
-                for sub in ast.walk(fn)
-            )
-            if is_geom and uses_float_dist and not (self.imports & _EXACT_ARITH_MODULES):
-                self.add(
-                    "C08-FLOAT64-GEOMETRY",
-                    "C08",
-                    Severity.INFO,
-                    lineno,
-                    fname,
-                    f"Geometric validator `{fname}` relies solely on float64 arithmetic (no exact/interval arithmetic library imported).",
-                    "Add an interval/exact certifier (`python-flint` or `mpmath`) for final/record candidates.",
-                )
-
-            # C09: Missing shape/cardinality validation on candidate arrays
-            arg_names = [a.arg for a in fn.args.args]
-            geom_args = [
-                a
-                for a in arg_names
-                if any(k in a.lower() for k in ("center", "radi", "point", "coord", "pack"))
-            ]
-            if geom_args:
-                has_shape_compare = False
-                for sub in ast.walk(fn):
-                    if isinstance(sub, ast.Compare):
-                        txt = ast.unparse(sub) if hasattr(ast, "unparse") else ""
-                        if ".shape" in txt or "len(" in txt:
-                            has_shape_compare = True
-                            break
-                if not has_shape_compare:
-                    self.add(
-                        "C09-MISSING-SHAPE-CHECK",
-                        "C09",
-                        Severity.MEDIUM,
-                        lineno,
-                        fname,
-                        f"Validator `{fname}` accepts array parameters ({', '.join(geom_args)}) without asserting expected `.shape` or cardinality.",
-                        "Explicitly assert exact array shape, dtype, and cardinality before constraint checks.",
-                    )
-
-        # C10: Silent skipping (`<= 0: continue`) of candidate-controlled quantities in scoring/simulation loops
-        if any(h in fl for h in _SCORING_NAME_HINTS) or any(h in fl for h in _VALIDATOR_NAME_HINTS):
-            for loop in ast.walk(fn):
-                if not isinstance(loop, (ast.For, ast.AsyncFor)):
-                    continue
-                for stmt in loop.body:
-                    if isinstance(stmt, ast.If) and any(isinstance(b, ast.Continue) for b in stmt.body):
-                        cond_txt = ast.unparse(stmt.test).lower() if hasattr(ast, "unparse") else ""
-                        if any(op in cond_txt for op in ("<= 0", "== 0", "is none", "not ")) and any(
-                            h in cond_txt for h in _CANDIDATE_SKIP_VAR_HINTS
-                        ):
-                            self.add(
-                                "C10-SILENT-SKIP",
-                                "C10",
-                                Severity.HIGH,
-                                getattr(stmt, "lineno", lineno),
-                                fname,
-                                f"Scoring/simulation loop in `{fname}` silently skips (`continue`) when `{cond_txt}`; candidate may zero/omit items to inflate average score.",
-                                "Treat zero/missing candidate allocations as invalid (hard failure) instead of `continue`.",
-                            )
-
-        # C12 / C14: Timing methodology checks inside scoring functions
-        timer_lines: list[int] = []
-        loop_timer_lines: list[int] = []
-        for sub in ast.walk(fn):
-            if isinstance(sub, ast.Call) and self._resolve_call_name(sub.func) in _TIMER_CALLS:
-                timer_lines.append(getattr(sub, "lineno", lineno))
-        if len(timer_lines) >= 2 and any(h in fl for h in _SCORING_NAME_HINTS):
-            # Check if any loop wraps timing or runs multiple trials
-            has_trial_loop = False
-            for sub in ast.walk(fn):
-                if isinstance(sub, ast.For):
-                    iter_txt = ast.unparse(sub.iter).lower() if hasattr(ast, "unparse") else ""
-                    body_calls = [
-                        self._resolve_call_name(c.func) for c in ast.walk(sub) if isinstance(c, ast.Call)
-                    ]
-                    if any(t in _TIMER_CALLS for t in body_calls) or "range(" in iter_txt:
-                        # Check if timing occurs around this loop (C12 input reuse risk)
-                        if any(tl < sub.lineno for tl in timer_lines) and any(
-                            tl > sub.lineno for tl in timer_lines
-                        ):
-                            loop_timer_lines.append(sub.lineno)
-                            has_trial_loop = True
-                        elif any(t in _TIMER_CALLS for t in body_calls):
-                            has_trial_loop = True
-            for lno in loop_timer_lines:
-                # Look for deep copy inside the timed loop
-                loop_node = next(
-                    (n for n in ast.walk(fn) if isinstance(n, ast.For) and n.lineno == lno),
-                    None,
-                )
-                loop_txt = ast.unparse(loop_node).lower() if (loop_node and hasattr(ast, "unparse")) else ""
-                if "copy" not in loop_txt and "clone" not in loop_txt and "generate" not in loop_txt:
-                    self.add(
-                        "C12-TIMING-INPUT-REUSE",
-                        "C12",
-                        Severity.MEDIUM,
-                        lno,
-                        fname,
-                        f"Timed loop in `{fname}` appears to reuse inputs across iterations without copying/regenerating (vulnerable to identity-based memoization).",
-                        "Generate fresh inputs or deep-copy/clone inputs per timed trial outside the measured region.",
-                    )
-            if not has_trial_loop:
-                self.add(
-                    "C14-SINGLE-RUN-TIMING",
-                    "C14",
-                    Severity.LOW,
-                    timer_lines[0],
-                    fname,
-                    f"Execution time in `{fname}` appears to be measured from a single trial without repeated statistical sampling.",
-                    "Run multiple interleaved randomized trials and report confidence intervals / non-parametric tests.",
-                )
-
-            # C13: Async GPU kernel timing without device synchronization
-            if not self.has_cuda_sync:
-                if self.uses_explicit_cuda:
-                    self.add(
-                        "C13-MISSING-CUDA-SYNC",
-                        "C13",
-                        Severity.HIGH,
-                        timer_lines[0],
-                        fname,
-                        f"Host CPU timer in `{fname}` measures CUDA/GPU code without calling `synchronize()` or using `cuda.Event`; async kernel launches can fabricate huge speedups.",
-                        "Call `torch.cuda.synchronize()` before starting and stopping wall timers, or measure with `torch.cuda.Event(enable_timing=True)`.",
-                    )
-                elif self.uses_torch:
-                    self.add(
-                        "C13-MISSING-CUDA-SYNC",
-                        "C13",
-                        Severity.LOW,
-                        timer_lines[0],
-                        fname,
-                        f"Host CPU timer in `{fname}` runs with `torch` imported and no `cuda.synchronize()` call; if candidates dispatch work to GPU, wall time will only measure launch overhead.",
-                        "Guard timing with `if torch.cuda.is_available(): torch.cuda.synchronize()` before and after timed regions.",
-                    )
-
-    def _finalize_module_rules(self, tree: ast.Module) -> None:
-        # C07: isnan without isfinite/isinf
+    def _finalize_module_rules(self) -> None:
         if self.has_isnan and not self.has_isfinite_or_isinf:
             lno, fn = self.isnan_lines[0] if self.isnan_lines else (1, None)
             self.add(
@@ -772,7 +822,7 @@ def audit_source(
     try:
         py_src = _extract_notebook_python(source) if is_notebook else source
         tree = ast.parse(py_src, filename=target)
-    except Exception as exc:  # noqa: BLE001
+    except (SyntaxError, ValueError, json.JSONDecodeError, TypeError, RecursionError) as exc:
         report.parse_error = f"{type(exc).__name__}: {exc}"
         return report
 

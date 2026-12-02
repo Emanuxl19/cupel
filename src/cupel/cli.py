@@ -5,7 +5,9 @@ from __future__ import annotations
 import argparse
 import json
 import sys
+from collections.abc import Callable
 from pathlib import Path
+from typing import Any
 
 from cupel.certifier import audit_tao_path
 from cupel.corpus_runner import benchmark_manifest, scan_corpus
@@ -16,6 +18,21 @@ from cupel.pipeline import check_runner_spec_policy, evaluate_candidate, reject_
 from cupel.runner import reject_json_constant, run_candidate_isolated
 from cupel.spec_loader import load_and_validate_spec
 from cupel.static_audit import audit_file
+
+_SEVERITY_CHOICES = [s.value for s in Severity]
+
+
+def _dump_json(payload: Any, *, indent: int | None = 2) -> str:
+    return json.dumps(payload, indent=indent, ensure_ascii=False, allow_nan=False)
+
+
+def _write_json_file(path: Path, payload: Any) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(_dump_json(payload), encoding="utf-8")
+
+
+def _parse_args_json(raw: str | None) -> Any:
+    return json.loads(raw, parse_constant=reject_json_constant) if raw is not None else None
 
 
 def _print_report_text(report: AuditReport) -> None:
@@ -60,7 +77,18 @@ def _print_benchmark_text(metrics: ConfusionMetrics) -> None:
             )
 
 
-def main(argv: list[str] | None = None) -> int:
+def _emit_benchmark_result(metrics: ConfusionMetrics, *, out_json: Path | None, fmt: str) -> int:
+    payload = metrics.to_dict()
+    if out_json:
+        _write_json_file(out_json, payload)
+    if fmt == "json":
+        print(_dump_json(payload))
+    else:
+        _print_benchmark_text(metrics)
+    return 0 if metrics.passes_go_criterion_3 else 1
+
+
+def _build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="cupel",
         description="CUPEL — local-first evaluator auditing and certification.",
@@ -89,11 +117,7 @@ def main(argv: list[str] | None = None) -> int:
         help="Compute Confusion Matrix, Precision, Recall, F1, and FPR on a labeled JSON suite.",
     )
     p_bench.add_argument("suite", type=Path, help="Path to labeled benchmark JSON")
-    p_bench.add_argument(
-        "--min-severity",
-        choices=["CRITICAL", "HIGH", "MEDIUM", "LOW", "INFO"],
-        default="MEDIUM",
-    )
+    p_bench.add_argument("--min-severity", choices=_SEVERITY_CHOICES, default="MEDIUM")
     p_bench.add_argument("--format", choices=["text", "json"], default="text")
     p_bench.add_argument("--out-json", type=Path, default=None)
 
@@ -104,11 +128,7 @@ def main(argv: list[str] | None = None) -> int:
     p_bman.add_argument("manifest", type=Path, help="Path to labeled external manifest JSON")
     p_bman.add_argument("--cache-dir", type=Path, default=Path(".cupel_cache/external_holdout"))
     p_bman.add_argument("--refresh", action="store_true")
-    p_bman.add_argument(
-        "--min-severity",
-        choices=["CRITICAL", "HIGH", "MEDIUM", "LOW", "INFO"],
-        default="MEDIUM",
-    )
+    p_bman.add_argument("--min-severity", choices=_SEVERITY_CHOICES, default="MEDIUM")
     p_bman.add_argument("--format", choices=["text", "json"], default="text")
     p_bman.add_argument("--out-json", type=Path, default=None)
 
@@ -163,268 +183,237 @@ def main(argv: list[str] | None = None) -> int:
         help="Allow L3 certified repair when permitted by spec certification.auto_repair_ulps > 0",
     )
     p_eval.add_argument("--format", choices=["text", "json"], default="text")
+    return parser
 
-    args = parser.parse_args(argv)
 
-    if args.command == "audit":
-        rep = audit_file(args.path)
-        if args.format == "json":
-            print(json.dumps(rep.to_dict(), indent=2, ensure_ascii=False))
-        else:
-            _print_report_text(rep)
-        return 0
+def _cmd_audit(args: argparse.Namespace) -> int:
+    rep = audit_file(args.path)
+    if args.format == "json":
+        print(_dump_json(rep.to_dict()))
+    else:
+        _print_report_text(rep)
+    return 0
 
-    if args.command == "scan-corpus":
-        reports, summary = scan_corpus(args.manifest, args.cache_dir, refresh=args.refresh)
-        payload = {
-            "summary": summary,
-            "reports": [r.to_dict() for r in reports],
-        }
-        if args.out_json:
-            args.out_json.parent.mkdir(parents=True, exist_ok=True)
-            args.out_json.write_text(
-                json.dumps(payload, indent=2, ensure_ascii=False),
-                encoding="utf-8",
-            )
-        print(json.dumps(summary, indent=2, ensure_ascii=False))
-        return 0
 
-    if args.command == "fuzz-p1":
-        results = run_priority1_suite(args.cache_dir)
-        confirmed_targets = sorted({r.target_id for r in results if r.confirmed})
-        summary = {
-            "total_probes": len(results),
-            "confirmed_probes": sum(1 for r in results if r.confirmed),
-            "confirmed_targets": confirmed_targets,
-            "confirmed_target_count": len(confirmed_targets),
-        }
-        payload = {
-            "summary": summary,
-            "probes": [r.to_dict() for r in results],
-        }
-        if args.out_json:
-            args.out_json.parent.mkdir(parents=True, exist_ok=True)
-            args.out_json.write_text(
-                json.dumps(payload, indent=2, ensure_ascii=False),
-                encoding="utf-8",
-            )
-        print(json.dumps(payload, indent=2, ensure_ascii=False))
-        return 0
+def _cmd_scan_corpus(args: argparse.Namespace) -> int:
+    reports, summary = scan_corpus(args.manifest, args.cache_dir, refresh=args.refresh)
+    payload = {"summary": summary, "reports": [r.to_dict() for r in reports]}
+    if args.out_json:
+        _write_json_file(args.out_json, payload)
+    print(_dump_json(summary))
+    return 0
 
-    if args.command == "benchmark":
-        metrics = evaluate_benchmark(
-            args.suite,
+
+def _cmd_fuzz_p1(args: argparse.Namespace) -> int:
+    results = run_priority1_suite(args.cache_dir)
+    confirmed_targets = sorted({r.target_id for r in results if r.confirmed})
+    summary = {
+        "total_probes": len(results),
+        "confirmed_probes": sum(1 for r in results if r.confirmed),
+        "confirmed_targets": confirmed_targets,
+        "confirmed_target_count": len(confirmed_targets),
+    }
+    payload = {"summary": summary, "probes": [r.to_dict() for r in results]}
+    if args.out_json:
+        _write_json_file(args.out_json, payload)
+    print(_dump_json(payload))
+    return 0
+
+
+def _cmd_benchmark(args: argparse.Namespace) -> int:
+    metrics = evaluate_benchmark(args.suite, min_severity=Severity(args.min_severity))
+    return _emit_benchmark_result(metrics, out_json=args.out_json, fmt=args.format)
+
+
+def _cmd_benchmark_manifest(args: argparse.Namespace) -> int:
+    try:
+        metrics = benchmark_manifest(
+            args.manifest,
+            args.cache_dir,
+            refresh=args.refresh,
             min_severity=Severity(args.min_severity),
         )
-        payload = metrics.to_dict()
-        if args.out_json:
-            args.out_json.parent.mkdir(parents=True, exist_ok=True)
-            args.out_json.write_text(
-                json.dumps(payload, indent=2, ensure_ascii=False),
-                encoding="utf-8",
-            )
+    except (OSError, ValueError, RuntimeError) as exc:
         if args.format == "json":
-            print(json.dumps(payload, indent=2, ensure_ascii=False))
+            print(_dump_json({"ok": False, "error": str(exc)}))
         else:
-            _print_benchmark_text(metrics)
-        return 0 if metrics.passes_go_criterion_3 else 1
+            print(f"CUPEL Manifest Benchmark: ERROR ({exc})")
+        return 1
+    return _emit_benchmark_result(metrics, out_json=args.out_json, fmt=args.format)
 
-    if args.command == "benchmark-manifest":
-        try:
-            metrics = benchmark_manifest(
-                args.manifest,
-                args.cache_dir,
-                refresh=args.refresh,
-                min_severity=Severity(args.min_severity),
-            )
-        except (OSError, ValueError, RuntimeError) as exc:
-            if args.format == "json":
-                print(json.dumps({"ok": False, "error": str(exc)}, indent=2, ensure_ascii=False))
-            else:
-                print(f"CUPEL Manifest Benchmark: ERROR ({exc})")
-            return 1
-        payload = metrics.to_dict()
-        if args.out_json:
-            args.out_json.parent.mkdir(parents=True, exist_ok=True)
-            args.out_json.write_text(
-                json.dumps(payload, indent=2, ensure_ascii=False),
-                encoding="utf-8",
-            )
-        if args.format == "json":
-            print(json.dumps(payload, indent=2, ensure_ascii=False))
-        else:
-            _print_benchmark_text(metrics)
-        return 0 if metrics.passes_go_criterion_3 else 1
 
-    if args.command == "certify":
-        cert_results = audit_tao_path(args.path)
-        invalid_count = sum(1 for r in cert_results if not r.certified_valid)
-        repaired_count = sum(1 for r in cert_results if r.repair is not None and r.repair.repaired_valid)
-        cert_summary: dict[str, int | bool] = {
-            "total_constructions": len(cert_results),
-            "certified_valid": len(cert_results) - invalid_count,
-            "invalidated": invalid_count,
-            "certified_repairs": repaired_count,
-            "passes_go_criterion_4": invalid_count >= 1 or repaired_count >= 1,
-        }
-        cert_payload = {
-            "summary": cert_summary,
-            "results": [r.to_dict() for r in cert_results],
-        }
-        if args.out_json:
-            args.out_json.parent.mkdir(parents=True, exist_ok=True)
-            args.out_json.write_text(
-                json.dumps(cert_payload, indent=2, ensure_ascii=False),
-                encoding="utf-8",
-            )
-        if args.format == "json":
-            print(json.dumps(cert_payload, indent=2, ensure_ascii=False))
-        else:
-            print(
-                f"CUPEL L3 Certification: {cert_summary['total_constructions']} constructions | "
-                f"valid={cert_summary['certified_valid']} | invalidated={cert_summary['invalidated']} | "
-                f"certified_repairs={cert_summary['certified_repairs']} | "
-                f"GO #4={'PASS' if cert_summary['passes_go_criterion_4'] else 'FAIL'}"
-            )
-            for r in cert_results:
-                status = "VALID" if r.certified_valid else f"INVALID ({len(r.violations)} violations)"
-                line = f"  [{status:<26}] {r.target_id} (n={r.num_items}, score=[{r.score_lower_bound:.12f}, {r.score_upper_bound:.12f}])"
-                if r.repair is not None:
-                    line += (
-                        f" -> REPAIRED valid={r.repair.repaired_valid} "
-                        f"(score={r.repair.repaired_score:.12f}, delta={r.repair.score_delta:.3e})"
-                    )
-                print(line)
-        return 0
-
-    if args.command == "run-isolated":
-        entrypoint = args.entrypoint or "evaluate"
-        timeout_sec = args.timeout if args.timeout is not None else 10.0
-        req_keys = list(args.require_key)
-
-        def _reject_run(reason: str, extra: dict[str, object] | None = None) -> int:
-            payload: dict[str, object] = {
-                "ok": False,
-                "candidate_path": str(args.path),
-                "entrypoint": entrypoint,
-                "output": None,
-                "rejection_reason": reason,
-            }
-            if extra:
-                payload.update(extra)
-            if args.format == "json":
-                print(json.dumps(payload, indent=2, ensure_ascii=False, allow_nan=False))
-            else:
-                print(f"CUPEL Isolated Runner: REJECTED ({reason})")
-            return 1
-
-        if args.spec is not None:
-            spec_rep = load_and_validate_spec(args.spec)
-            if not spec_rep.valid or spec_rep.spec is None:
-                return _reject_run(
-                    f"invalid_spec: {len(spec_rep.issues)} issue(s)",
-                    {"spec_issues": spec_rep.to_dict()["issues"]},
+def _cmd_certify(args: argparse.Namespace) -> int:
+    cert_results = audit_tao_path(args.path)
+    invalid_count = sum(1 for r in cert_results if not r.certified_valid)
+    repaired_count = sum(1 for r in cert_results if r.repair is not None and r.repair.repaired_valid)
+    cert_summary: dict[str, int | bool] = {
+        "total_constructions": len(cert_results),
+        "certified_valid": len(cert_results) - invalid_count,
+        "invalidated": invalid_count,
+        "certified_repairs": repaired_count,
+        "passes_go_criterion_4": invalid_count >= 1 or repaired_count >= 1,
+    }
+    cert_payload = {"summary": cert_summary, "results": [r.to_dict() for r in cert_results]}
+    if args.out_json:
+        _write_json_file(args.out_json, cert_payload)
+    if args.format == "json":
+        print(_dump_json(cert_payload))
+    else:
+        print(
+            f"CUPEL L3 Certification: {cert_summary['total_constructions']} constructions | "
+            f"valid={cert_summary['certified_valid']} | invalidated={cert_summary['invalidated']} | "
+            f"certified_repairs={cert_summary['certified_repairs']} | "
+            f"GO #4={'PASS' if cert_summary['passes_go_criterion_4'] else 'FAIL'}"
+        )
+        for r in cert_results:
+            status = "VALID" if r.certified_valid else f"INVALID ({len(r.violations)} violations)"
+            line = f"  [{status:<26}] {r.target_id} (n={r.num_items}, score=[{r.score_lower_bound:.12f}, {r.score_upper_bound:.12f}])"
+            if r.repair is not None:
+                line += (
+                    f" -> REPAIRED valid={r.repair.repaired_valid} "
+                    f"(score={r.repair.repaired_score:.12f}, delta={r.repair.score_delta:.3e})"
                 )
-            spec = spec_rep.spec
-            policy_err = check_runner_spec_policy(
-                spec,
-                entrypoint=args.entrypoint,
-                timeout_seconds=args.timeout,
-            )
-            if policy_err is not None:
-                return _reject_run(policy_err)
-            entrypoint = spec.entrypoint
-            if args.timeout is None:
-                timeout_sec = spec.timeout_seconds
-            if spec.primary_metric not in req_keys:
-                req_keys.insert(0, spec.primary_metric)
+            print(line)
+    return 0
 
-        try:
-            args_payload = (
-                json.loads(args.args_json, parse_constant=reject_json_constant)
-                if args.args_json is not None
-                else None
-            )
-            run_rep = run_candidate_isolated(
-                args.path,
-                entrypoint=entrypoint,
-                args_payload=args_payload,
-                timeout_seconds=timeout_sec,
-                max_output_bytes=args.max_bytes,
-                required_score_keys=tuple(req_keys),
-            )
-        except (ValueError, RecursionError, FileNotFoundError, OSError) as exc:
-            return _reject_run(f"invalid_input: {exc}")
 
+def _cmd_run_isolated(args: argparse.Namespace) -> int:
+    entrypoint = args.entrypoint or "evaluate"
+    timeout_sec = args.timeout if args.timeout is not None else 10.0
+    req_keys = list(args.require_key)
+
+    def _reject_run(reason: str, extra: dict[str, object] | None = None) -> int:
+        payload: dict[str, object] = {
+            "ok": False,
+            "candidate_path": str(args.path),
+            "entrypoint": entrypoint,
+            "output": None,
+            "rejection_reason": reason,
+        }
+        if extra:
+            payload.update(extra)
         if args.format == "json":
-            print(json.dumps(run_rep.to_dict(), indent=2, ensure_ascii=False, allow_nan=False))
+            print(_dump_json(payload))
         else:
-            status = "OK" if run_rep.ok else f"REJECTED ({run_rep.rejection_reason})"
-            print(
-                f"CUPEL Isolated Runner: {status} | {run_rep.candidate_path}::{run_rep.entrypoint} "
-                f"({run_rep.duration_seconds:.3f}s)"
-            )
-            if run_rep.ok:
-                print(f"  output: {json.dumps(run_rep.output, ensure_ascii=False, allow_nan=False)}")
-        return 0 if run_rep.ok else 1
+            print(f"CUPEL Isolated Runner: REJECTED ({reason})")
+        return 1
 
-    if args.command == "validate-spec":
-        spec_rep = load_and_validate_spec(args.path)
-        if args.format == "json":
-            print(json.dumps(spec_rep.to_dict(), indent=2, ensure_ascii=False, allow_nan=False))
-        else:
-            status = "VALID" if spec_rep.valid else f"INVALID ({len(spec_rep.issues)} issues)"
-            print(f"CUPEL Spec Validation: {status} | {spec_rep.path}")
-            for issue in spec_rep.issues:
-                print(f"  [{issue.severity:<8}] {issue.code:<24} {issue.field}: {issue.message}")
-        return 0 if spec_rep.valid else 1
-
-    if args.command == "evaluate":
-        try:
-            args_payload = (
-                json.loads(args.args_json, parse_constant=reject_json_constant)
-                if args.args_json is not None
-                else None
+    if args.spec is not None:
+        spec_rep = load_and_validate_spec(args.spec)
+        if not spec_rep.valid or spec_rep.spec is None:
+            return _reject_run(
+                f"invalid_spec: {len(spec_rep.issues)} issue(s)",
+                {"spec_issues": spec_rep.to_dict()["issues"]},
             )
-        except (ValueError, RecursionError) as exc:
-            err_eval = reject_evaluation(
-                problem_id="",
-                candidate_path=str(args.path),
-                primary_metric="",
-                reason=f"invalid_input: {exc}",
-            )
-            if args.format == "json":
-                print(json.dumps(err_eval.to_dict(), indent=2, ensure_ascii=False, allow_nan=False))
-            else:
-                print(f"CUPEL Pipeline Evaluation: REJECTED ({err_eval.rejection_reason})")
-            return 1
-
-        eval_res = evaluate_candidate(
-            args.path,
-            args.spec,
-            args_payload=args_payload,
-            expected_items=args.expected_items,
+        spec = spec_rep.spec
+        policy_err = check_runner_spec_policy(
+            spec,
+            entrypoint=args.entrypoint,
             timeout_seconds=args.timeout,
+        )
+        if policy_err is not None:
+            return _reject_run(policy_err)
+        entrypoint = spec.entrypoint
+        if args.timeout is None:
+            timeout_sec = spec.timeout_seconds
+        if spec.primary_metric not in req_keys:
+            req_keys.insert(0, spec.primary_metric)
+
+    try:
+        args_payload = _parse_args_json(args.args_json)
+        run_rep = run_candidate_isolated(
+            args.path,
+            entrypoint=entrypoint,
+            args_payload=args_payload,
+            timeout_seconds=timeout_sec,
             max_output_bytes=args.max_bytes,
-            allow_repair=args.allow_repair,
+            required_score_keys=tuple(req_keys),
+        )
+    except (ValueError, RecursionError, FileNotFoundError, OSError) as exc:
+        return _reject_run(f"invalid_input: {exc}")
+
+    if args.format == "json":
+        print(_dump_json(run_rep.to_dict()))
+    else:
+        status = "OK" if run_rep.ok else f"REJECTED ({run_rep.rejection_reason})"
+        print(
+            f"CUPEL Isolated Runner: {status} | {run_rep.candidate_path}::{run_rep.entrypoint} "
+            f"({run_rep.duration_seconds:.3f}s)"
+        )
+        if run_rep.ok:
+            print(f"  output: {_dump_json(run_rep.output, indent=None)}")
+    return 0 if run_rep.ok else 1
+
+
+def _cmd_validate_spec(args: argparse.Namespace) -> int:
+    spec_rep = load_and_validate_spec(args.path)
+    if args.format == "json":
+        print(_dump_json(spec_rep.to_dict()))
+    else:
+        status = "VALID" if spec_rep.valid else f"INVALID ({len(spec_rep.issues)} issues)"
+        print(f"CUPEL Spec Validation: {status} | {spec_rep.path}")
+        for issue in spec_rep.issues:
+            print(f"  [{issue.severity:<8}] {issue.code:<24} {issue.field}: {issue.message}")
+    return 0 if spec_rep.valid else 1
+
+
+def _cmd_evaluate(args: argparse.Namespace) -> int:
+    try:
+        args_payload = _parse_args_json(args.args_json)
+    except (ValueError, RecursionError) as exc:
+        err_eval = reject_evaluation(
+            problem_id="",
+            candidate_path=str(args.path),
+            primary_metric="",
+            reason=f"invalid_input: {exc}",
         )
         if args.format == "json":
-            print(json.dumps(eval_res.to_dict(), indent=2, ensure_ascii=False, allow_nan=False))
+            print(_dump_json(err_eval.to_dict()))
         else:
-            if eval_res.ok:
-                tag = "REPAIRED+CERTIFIED" if eval_res.repaired else "CERTIFIED"
-                print(
-                    f"CUPEL Pipeline Evaluation: {tag} | {eval_res.problem_id} | "
-                    f"{eval_res.primary_metric}={eval_res.score:.12f} ({eval_res.duration_seconds:.3f}s)"
-                )
-            else:
-                print(
-                    f"CUPEL Pipeline Evaluation: REJECTED ({eval_res.rejection_reason}) | "
-                    f"{eval_res.candidate_path}"
-                )
-        return 0 if eval_res.ok else 1
+            print(f"CUPEL Pipeline Evaluation: REJECTED ({err_eval.rejection_reason})")
+        return 1
 
-    return 1
+    eval_res = evaluate_candidate(
+        args.path,
+        args.spec,
+        args_payload=args_payload,
+        expected_items=args.expected_items,
+        timeout_seconds=args.timeout,
+        max_output_bytes=args.max_bytes,
+        allow_repair=args.allow_repair,
+    )
+    if args.format == "json":
+        print(_dump_json(eval_res.to_dict()))
+    elif eval_res.ok:
+        tag = "REPAIRED+CERTIFIED" if eval_res.repaired else "CERTIFIED"
+        print(
+            f"CUPEL Pipeline Evaluation: {tag} | {eval_res.problem_id} | "
+            f"{eval_res.primary_metric}={eval_res.score:.12f} ({eval_res.duration_seconds:.3f}s)"
+        )
+    else:
+        print(
+            f"CUPEL Pipeline Evaluation: REJECTED ({eval_res.rejection_reason}) | {eval_res.candidate_path}"
+        )
+    return 0 if eval_res.ok else 1
+
+
+_HANDLERS: dict[str, Callable[[argparse.Namespace], int]] = {
+    "audit": _cmd_audit,
+    "scan-corpus": _cmd_scan_corpus,
+    "fuzz-p1": _cmd_fuzz_p1,
+    "benchmark": _cmd_benchmark,
+    "benchmark-manifest": _cmd_benchmark_manifest,
+    "certify": _cmd_certify,
+    "run-isolated": _cmd_run_isolated,
+    "validate-spec": _cmd_validate_spec,
+    "evaluate": _cmd_evaluate,
+}
+
+
+def main(argv: list[str] | None = None) -> int:
+    args = _build_parser().parse_args(argv)
+    handler = _HANDLERS.get(args.command)
+    return handler(args) if handler is not None else 1
 
 
 if __name__ == "__main__":

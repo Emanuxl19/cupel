@@ -22,7 +22,7 @@ from collections import deque
 from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
-from typing import IO
+from typing import IO, Any
 
 _DEFAULT_MAX_CAPTURE_BYTES = 65_536
 _READ_CHUNK_BYTES = 8_192
@@ -63,8 +63,24 @@ def build_clean_env(
     return env
 
 
+def _trim_tail_chunks(chunks: deque[bytes], kept: int, max_bytes: int) -> int:
+    """Drop only the excess leading bytes so the exact last ``max_bytes`` remain."""
+    excess = kept - max_bytes
+    while excess > 0 and chunks:
+        head = chunks[0]
+        if len(head) <= excess:
+            chunks.popleft()
+            excess -= len(head)
+            kept -= len(head)
+        else:
+            chunks[0] = head[excess:]
+            kept -= excess
+            excess = 0
+    return kept
+
+
 def _drain_stream_bounded(stream: IO[bytes] | None, max_bytes: int, sink: list[bytes]) -> None:
-    """Drain a pipe in fixed chunks, retaining only the last ``max_bytes`` bytes in O(1) RAM."""
+    """Drain a pipe in fixed chunks, retaining the exact last ``max_bytes`` bytes in O(1) RAM."""
     if stream is None:
         return
     chunks: deque[bytes] = deque()
@@ -76,21 +92,14 @@ def _drain_stream_bounded(stream: IO[bytes] | None, max_bytes: int, sink: list[b
                 break
             chunks.append(chunk)
             kept += len(chunk)
-            while kept > max_bytes and len(chunks) > 1:
-                dropped = chunks.popleft()
-                kept -= len(dropped)
-            if kept > max_bytes and len(chunks) == 1:
-                chunks[0] = chunks[0][-max_bytes:]
-                kept = len(chunks[0])
+            if kept > max_bytes:
+                kept = _trim_tail_chunks(chunks, kept, max_bytes)
     except OSError:
         pass
     finally:
         with contextlib.suppress(OSError):
             stream.close()
-    data = b"".join(chunks)
-    if len(data) > max_bytes:
-        data = data[-max_bytes:]
-    sink.append(data)
+    sink.append(b"".join(chunks))
 
 
 def _terminate_process_tree(proc: subprocess.Popen[bytes]) -> None:
@@ -133,40 +142,25 @@ def run_isolated_python(
     cmd = [py_exe, str(script_path), *[str(a) for a in script_args]]
     cap = max(1024, int(max_capture_bytes))
 
-    t0 = time.perf_counter()
+    popen_kwargs: dict[str, Any] = {
+        "cwd": str(cwd),
+        "env": env,
+        "stdin": subprocess.DEVNULL,
+        "stdout": subprocess.PIPE,
+        "stderr": subprocess.PIPE,
+    }
     if os.name == "nt":
-        proc = subprocess.Popen(
-            cmd,
-            cwd=str(cwd),
-            env=env,
-            stdin=subprocess.DEVNULL,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.PIPE,
-            creationflags=int(getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0)),
-        )
+        popen_kwargs["creationflags"] = int(getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0))
     else:
-        proc = subprocess.Popen(
-            cmd,
-            cwd=str(cwd),
-            env=env,
-            stdin=subprocess.DEVNULL,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.PIPE,
-            start_new_session=True,
-        )
+        popen_kwargs["start_new_session"] = True
+
+    t0 = time.perf_counter()
+    proc: subprocess.Popen[bytes] = subprocess.Popen(cmd, **popen_kwargs)
 
     out_sink: list[bytes] = []
     err_sink: list[bytes] = []
-    t_out = threading.Thread(
-        target=_drain_stream_bounded,
-        args=(proc.stdout, cap, out_sink),
-        daemon=True,
-    )
-    t_err = threading.Thread(
-        target=_drain_stream_bounded,
-        args=(proc.stderr, cap, err_sink),
-        daemon=True,
-    )
+    t_out = threading.Thread(target=_drain_stream_bounded, args=(proc.stdout, cap, out_sink), daemon=True)
+    t_err = threading.Thread(target=_drain_stream_bounded, args=(proc.stderr, cap, err_sink), daemon=True)
     t_out.start()
     t_err.start()
 

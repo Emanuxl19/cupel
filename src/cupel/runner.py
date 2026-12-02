@@ -2,30 +2,31 @@
 
 Eliminates C01 (in-process execution & host env leakage), C02 (pickle IPC RCE),
 C07 (NaN/±inf/bool/overflow score smuggling), output-size & stdout OOM bombs,
-symlink/TOCTOU IPC tampering, deeply nested JSON RecursionError, and infinite hangs.
-Works natively on Windows, macOS, and Linux using only Python 3.11+ stdlib.
+symlink/TOCTOU/FIFO IPC tampering, deeply nested JSON RecursionError, and infinite
+hangs. Works natively on Windows, macOS, and Linux using only Python 3.11+ stdlib.
 """
 
 from __future__ import annotations
 
-import contextlib
 import json
 import math
-import os
 import shutil
-import stat
 import tempfile
 from collections.abc import Sequence
 from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Any
 
+from cupel._primitives import is_strict_finite_number, is_strict_int
+from cupel._safe_io import SafeReadError, read_regular_file_bounded
 from cupel.sandbox import run_isolated_python
 
 _MAX_STD_TAIL_CHARS = 4096
-_EXIT_OUTPUT_TOO_LARGE = 75
-_EXIT_NON_JSON_OR_NAN = 76
-_EXIT_MISSING_ENTRYPOINT = 77
+_EXIT_REASON_MAP: dict[int, str] = {
+    75: "output_too_large",
+    76: "non_json_or_non_finite",
+    77: "missing_entrypoint",
+}
 
 # Static child driver script: receives all paths via sys.argv (never string-interpolated).
 _CHILD_DRIVER_SOURCE = """from __future__ import annotations
@@ -102,17 +103,8 @@ def reject_json_constant(token: str) -> Any:
     raise ValueError(f"Non-finite JSON constant rejected: {token}")
 
 
-def _is_valid_finite_score(val: Any) -> bool:
-    if isinstance(val, bool) or not isinstance(val, (int, float)):
-        return False
-    try:
-        as_float = float(val)
-    except OverflowError:
-        return False
-    return math.isfinite(as_float)
-
-
 def _contains_non_finite(value: Any, depth: int = 0) -> bool:
+    """Check for non-finite floats (catches JSON ``1e9999`` overflow via ``parse_float``)."""
     if depth > 64:
         return True
     if isinstance(value, bool):
@@ -134,50 +126,56 @@ def _validate_output_schema(
 ) -> str | None:
     if _contains_non_finite(output):
         return "non_finite_value"
-    if require_dict or required_score_keys:
-        if not isinstance(output, dict):
-            return "invalid_schema"
-        for key in required_score_keys:
-            if key not in output:
-                return "missing_score_key"
-            if not _is_valid_finite_score(output[key]):
-                return "invalid_score_value"
+    if not (require_dict or required_score_keys):
+        return None
+    if not isinstance(output, dict):
+        return "invalid_schema"
+    for key in required_score_keys:
+        if key not in output:
+            return "missing_score_key"
+        if not is_strict_finite_number(output[key]):
+            return "invalid_score_value"
     return None
 
 
 def _read_ipc_file_bounded(out_path: Path, max_output_bytes: int) -> tuple[bytes | None, str | None]:
-    """TOCTOU-hardened bounded read of the IPC result file."""
-    if out_path.is_symlink():
-        return None, "symlink_output"
-    flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_BINARY", 0)
+    """TOCTOU-hardened bounded read of the IPC result file (O_NOFOLLOW + O_NONBLOCK)."""
     try:
-        fd = os.open(str(out_path), flags)
-    except FileNotFoundError:
-        return None, "missing_output"
-    except OSError:
-        if out_path.is_symlink():
-            return None, "symlink_output"
-        return None, "missing_output"
+        raw = read_regular_file_bounded(out_path, max_output_bytes)
+        return raw, None
+    except SafeReadError as exc:
+        mapping = {
+            "symlink": "symlink_output",
+            "not_regular": "symlink_output",
+            "too_large": "output_too_large",
+            "nul_path": "missing_output",
+            "io_error": "missing_output",
+        }
+        return None, mapping.get(exc.code, "missing_output")
 
-    try:
-        st = os.fstat(fd)
-        if not stat.S_ISREG(st.st_mode):
-            return None, "symlink_output"
-        if st.st_size > max_output_bytes:
-            return None, "output_too_large"
-        with os.fdopen(fd, "rb") as fh:
-            fd = -1
-            raw = fh.read(max_output_bytes + 1)
-    except OSError:
-        return None, "invalid_json"
-    finally:
-        if fd >= 0:
-            with contextlib.suppress(OSError):
-                os.close(fd)
 
-    if len(raw) > max_output_bytes:
-        return None, "output_too_large"
-    return raw, None
+def _validate_runner_inputs(
+    candidate_path: str | Path,
+    entrypoint: str,
+    timeout_seconds: float,
+    max_output_bytes: int,
+    require_dict: bool,
+    required_score_keys: Sequence[str],
+) -> Path:
+    cand = Path(candidate_path).resolve()
+    if not cand.is_file():
+        raise FileNotFoundError(f"Candidate file not found: {cand}")
+    if not entrypoint or not entrypoint.isidentifier():
+        raise ValueError(f"Invalid Python identifier for entrypoint: {entrypoint!r}")
+    if not is_strict_finite_number(timeout_seconds) or float(timeout_seconds) <= 0.0:
+        raise ValueError(f"timeout_seconds must be finite and > 0, got {timeout_seconds!r}")
+    if not is_strict_int(max_output_bytes) or max_output_bytes < 16:
+        raise ValueError(f"max_output_bytes must be an int >= 16, got {max_output_bytes!r}")
+    if isinstance(required_score_keys, (str, bytes)):
+        raise ValueError("required_score_keys must be a sequence of key names, not a bare string")
+    if not require_dict and required_score_keys:
+        raise ValueError("required_score_keys cannot be set when require_dict=False")
+    return cand
 
 
 def run_candidate_isolated(
@@ -192,28 +190,17 @@ def run_candidate_isolated(
     python_executable: str | None = None,
 ) -> IsolatedRunReport:
     """Execute an untrusted candidate function in an isolated JSON-only subprocess."""
-    cand = Path(candidate_path).resolve()
-    if not cand.is_file():
-        raise FileNotFoundError(f"Candidate file not found: {cand}")
-    if not entrypoint or not entrypoint.isidentifier():
-        raise ValueError(f"Invalid Python identifier for entrypoint: {entrypoint!r}")
-    if (
-        isinstance(timeout_seconds, bool)
-        or not isinstance(timeout_seconds, (int, float))
-        or not math.isfinite(timeout_seconds)
-        or timeout_seconds <= 0
-    ):
-        raise ValueError(f"timeout_seconds must be finite and > 0, got {timeout_seconds!r}")
-    if isinstance(max_output_bytes, bool) or not isinstance(max_output_bytes, int) or max_output_bytes < 16:
-        raise ValueError(f"max_output_bytes must be an int >= 16, got {max_output_bytes!r}")
-    if isinstance(required_score_keys, (str, bytes)):
-        raise ValueError("required_score_keys must be a sequence of key names, not a bare string")
-    if not require_dict and required_score_keys:
-        raise ValueError("required_score_keys cannot be set when require_dict=False")
-
-    serialized_args: bytes | None = None
-    if args_payload is not None:
-        serialized_args = json.dumps(args_payload, allow_nan=False).encode("utf-8")
+    cand = _validate_runner_inputs(
+        candidate_path,
+        entrypoint,
+        timeout_seconds,
+        max_output_bytes,
+        require_dict,
+        required_score_keys,
+    )
+    serialized_args = (
+        json.dumps(args_payload, allow_nan=False).encode("utf-8") if args_payload is not None else None
+    )
 
     with tempfile.TemporaryDirectory(prefix="cupel_run_", ignore_cleanup_errors=True) as tmp_str:
         work_dir = Path(tmp_str)
@@ -224,7 +211,6 @@ def run_candidate_isolated(
 
         driver_path.write_text(_CHILD_DRIVER_SOURCE, encoding="utf-8")
         shutil.copy2(cand, staged_cand)
-
         if serialized_args is not None:
             args_file = work_dir / "_cupel_args.json"
             args_file.write_bytes(serialized_args)
@@ -235,15 +221,8 @@ def run_candidate_isolated(
             cwd=work_dir,
             timeout_seconds=float(timeout_seconds),
             python_executable=python_executable,
-            script_args=(
-                str(staged_cand),
-                entrypoint,
-                args_path_str,
-                str(out_path),
-                str(max_output_bytes),
-            ),
+            script_args=(str(staged_cand), entrypoint, args_path_str, str(out_path), str(max_output_bytes)),
         )
-
         stdout_tail = run_res.stdout[-_MAX_STD_TAIL_CHARS:]
         stderr_tail = run_res.stderr[-_MAX_STD_TAIL_CHARS:]
 
@@ -263,22 +242,15 @@ def run_candidate_isolated(
 
         if run_res.timed_out:
             return _fail("timeout")
-        if run_res.returncode == _EXIT_OUTPUT_TOO_LARGE:
-            return _fail("output_too_large")
-        if run_res.returncode == _EXIT_NON_JSON_OR_NAN:
-            return _fail("non_json_or_non_finite")
-        if run_res.returncode == _EXIT_MISSING_ENTRYPOINT:
-            return _fail("missing_entrypoint")
         if run_res.returncode != 0:
-            return _fail("nonzero_exit")
+            return _fail(_EXIT_REASON_MAP.get(run_res.returncode, "nonzero_exit"))
 
         raw_bytes, ipc_err = _read_ipc_file_bounded(out_path, max_output_bytes)
         if ipc_err is not None or raw_bytes is None:
             return _fail(ipc_err or "missing_output")
 
         try:
-            raw_text = raw_bytes.decode("utf-8")
-            parsed = json.loads(raw_text, parse_constant=reject_json_constant)
+            parsed = json.loads(raw_bytes.decode("utf-8"), parse_constant=reject_json_constant)
         except (UnicodeDecodeError, ValueError, RecursionError):
             return _fail("invalid_json")
 

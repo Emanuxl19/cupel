@@ -1,24 +1,29 @@
 """Declarative ``problem.toml`` loader and fail-closed security validator for CUPEL.
 
-Pure Python 3.11+ stdlib (``tomllib``, ``errno``, ``keyword``, ``math``, ``os``,
-``stat``, ``re``). Zero internal or third-party dependencies. Validates structural
-schema, path traversal hygiene, and CUPEL security invariants (C01, C02, C06, C07,
-C08, and budget bounds) before any evaluator or runner executes untrusted code.
+Pure Python 3.11+ stdlib (``tomllib``, ``keyword``, ``re``, ``pathlib``) plus
+internal zero-dep helpers ``_primitives`` and ``_safe_io``. Validates structural
+schema, path traversal hygiene, and CUPEL security invariants (C01, C02, C06,
+C07, C08, and budget bounds) before any evaluator or runner executes untrusted code.
 """
 
 from __future__ import annotations
 
-import contextlib
-import errno
 import keyword
-import math
 import os
 import re
-import stat
 import tomllib
+from collections.abc import Callable
 from dataclasses import asdict, dataclass
 from pathlib import Path, PurePosixPath, PureWindowsPath
 from typing import Any, TypeGuard
+
+from cupel._primitives import (
+    WIN_RESERVED_DEVICES,
+    has_control_chars,
+    is_strict_finite_number,
+    is_strict_int,
+)
+from cupel._safe_io import SafeReadError, read_regular_file_bounded
 
 _SUPPORTED_SCHEMA_VERSIONS = frozenset({"0.1"})
 _ALLOWED_SANDBOX_MODES = frozenset({"auto", "subprocess", "bwrap", "container"})
@@ -49,9 +54,6 @@ _ALLOWED_SECTION_KEYS: dict[str, frozenset[str]] = {
     "certification": frozenset({"required", "certifiers", "exact_tolerance", "auto_repair_ulps"}),
     "budget": frozenset({"max_llm_cost_usd", "max_iterations", "seeds", "track_tokens_by_role"}),
 }
-_WIN_RESERVED_DEVICES = frozenset(
-    {"CON", "PRN", "AUX", "NUL"} | {f"COM{i}" for i in range(1, 10)} | {f"LPT{i}" for i in range(1, 10)}
-)
 
 _MAX_SPEC_BYTES = 262_144  # 256 KiB cap against TOML memory DoS
 _MAX_TIMEOUT_SECONDS = 3600.0
@@ -68,6 +70,8 @@ _HIJACK_ENV_RE = re.compile(
     r"\A(LD_|DYLD_|PYTHON|NODE_OPTIONS\Z|BASH_ENV\Z|ENV\Z|IFS\Z|PATH\Z)",
     re.IGNORECASE,
 )
+
+_AddIssue = Callable[[str, str, str, str], None]
 
 
 @dataclass(frozen=True)
@@ -136,47 +140,26 @@ class SpecValidationReport:
         }
 
 
-def _is_finite_number(val: Any) -> TypeGuard[int | float]:
-    if isinstance(val, bool) or not isinstance(val, (int, float)):
-        return False
-    try:
-        return math.isfinite(float(val))
-    except OverflowError:
-        return False
-
-
-def _is_strict_int(val: Any) -> TypeGuard[int]:
-    return isinstance(val, int) and not isinstance(val, bool)
-
-
-def _has_control_chars(val: str) -> bool:
-    return any(ord(ch) < 32 or ord(ch) == 127 for ch in val)
-
-
 def _is_clean_token(val: Any) -> TypeGuard[str]:
     """Return True iff ``val`` is a non-empty string with no whitespace or control chars."""
     if not isinstance(val, str) or not val:
         return False
-    if val != val.strip() or _has_control_chars(val):
-        return False
-    return not any(ch.isspace() for ch in val)
+    return not has_control_chars(val) and not any(ch.isspace() for ch in val)
 
 
 def _is_safe_relative_path(raw: Any) -> bool:
     if not isinstance(raw, str) or not raw:
         return False
-    if raw != raw.strip() or _has_control_chars(raw):
+    if raw != raw.strip() or has_control_chars(raw):
         return False
     if ":" in raw or raw.startswith(("/", "\\", "~")) or raw.endswith(("/", "\\")):
         return False
 
     normalized = raw.replace("\\", "/")
-    segments = normalized.split("/")
-    for seg in segments:
+    for seg in normalized.split("/"):
         if seg in ("", ".", "..") or seg.endswith((" ", ".")):
             return False
-        stem = seg.split(".", 1)[0].upper()
-        if stem in _WIN_RESERVED_DEVICES:
+        if seg.split(".", 1)[0].upper() in WIN_RESERVED_DEVICES:
             return False
 
     win_p = PureWindowsPath(raw)
@@ -186,67 +169,16 @@ def _is_safe_relative_path(raw: Any) -> bool:
     return bool(posix_p.parts) and ".." not in win_p.parts and ".." not in posix_p.parts
 
 
-def validate_spec_dict(
-    data: dict[str, Any],
-    *,
-    source_path: str = "<memory>",
-) -> SpecValidationReport:
-    """Validate a parsed ``problem.toml`` mapping against CUPEL security invariants."""
-    issues: list[SpecIssue] = []
+def _check_unknown_keys(
+    section: str, mapping: dict[str, Any], allowed: frozenset[str], add: _AddIssue
+) -> None:
+    for extra in sorted(k for k in mapping if k not in allowed):
+        field = f"{section}.{extra}" if section else str(extra)
+        where = f" in [{section}]" if section else " top-level key or section"
+        add("SPEC-UNKNOWN-KEY", field, "HIGH", f"Unknown{where} {extra!r} (fail-closed against typos).")
 
-    def add(code: str, field_name: str, severity: str, message: str) -> None:
-        issues.append(SpecIssue(code=code, field=field_name, severity=severity, message=message))
 
-    if not isinstance(data, dict):
-        add("SPEC-ROOT-TYPE", "<root>", "CRITICAL", "TOML root must be a table.")
-        return SpecValidationReport(valid=False, path=source_path, spec=None, issues=tuple(issues))
-
-    for top_key in sorted(k for k in data if k not in _ALLOWED_TOP_LEVEL_KEYS):
-        add(
-            "SPEC-UNKNOWN-KEY",
-            str(top_key),
-            "HIGH",
-            f"Unknown top-level key or section {top_key!r} (fail-closed against typos).",
-        )
-
-    schema_version = data.get("schema_version")
-    if not isinstance(schema_version, str) or schema_version not in _SUPPORTED_SCHEMA_VERSIONS:
-        add(
-            "SPEC-SCHEMA-VERSION",
-            "schema_version",
-            "HIGH",
-            f"Unsupported or missing schema_version {schema_version!r}; expected one of {sorted(_SUPPORTED_SCHEMA_VERSIONS)}.",
-        )
-
-    # Required top-level tables
-    tables: dict[str, dict[str, Any]] = {}
-    for section in ("problem", "candidate", "evaluator", "sandbox"):
-        raw_sec = data.get(section)
-        if not isinstance(raw_sec, dict):
-            add(
-                "SPEC-MISSING-SECTION",
-                section,
-                "CRITICAL",
-                f"Required section [{section}] is missing or not a table.",
-            )
-            tables[section] = {}
-        else:
-            allowed_keys = _ALLOWED_SECTION_KEYS[section]
-            for extra in sorted(k for k in raw_sec if k not in allowed_keys):
-                add(
-                    "SPEC-UNKNOWN-KEY",
-                    f"{section}.{extra}",
-                    "HIGH",
-                    f"Unknown key {extra!r} in [{section}] (fail-closed against typos).",
-                )
-            tables[section] = raw_sec
-
-    prob = tables["problem"]
-    cand = tables["candidate"]
-    ev = tables["evaluator"]
-    sb = tables["sandbox"]
-
-    # [problem]
+def _validate_problem(prob: dict[str, Any], add: _AddIssue) -> tuple[str, str, str]:
     problem_id = prob.get("id")
     if not _is_clean_token(problem_id):
         add(
@@ -256,6 +188,7 @@ def validate_spec_dict(
             "problem.id must be a clean non-empty identifier without whitespace or control chars.",
         )
         problem_id = ""
+
     domain = prob.get("domain")
     if not _is_clean_token(domain):
         add(
@@ -265,8 +198,9 @@ def validate_spec_dict(
             "problem.domain must be a clean non-empty token without whitespace or control chars.",
         )
         domain = ""
+
     summary = prob.get("summary", "")
-    if not isinstance(summary, str) or _has_control_chars(summary):
+    if not isinstance(summary, str) or has_control_chars(summary):
         add(
             "SPEC-PROBLEM-SUMMARY",
             "problem.summary",
@@ -274,34 +208,38 @@ def validate_spec_dict(
             "problem.summary must be a string without control characters.",
         )
         summary = ""
+
     for meta_key in ("license", "source_repo", "source_commit"):
         if meta_key in prob:
             meta_val = prob[meta_key]
-            if not isinstance(meta_val, str) or not meta_val.strip() or _has_control_chars(meta_val):
+            if not isinstance(meta_val, str) or not meta_val.strip() or has_control_chars(meta_val):
                 add(
                     f"SPEC-PROBLEM-{meta_key.upper()}",
                     f"problem.{meta_key}",
                     "MEDIUM",
                     f"problem.{meta_key} must be a non-empty string without control characters.",
                 )
+    return problem_id, domain, summary
 
-    # [candidate]
+
+def _validate_candidate(cand: dict[str, Any], add: _AddIssue) -> tuple[str, str, str | None, str | None]:
     language = cand.get("language")
     if not _is_clean_token(language):
         add(
             "SPEC-CAND-LANGUAGE",
             "candidate.language",
             "HIGH",
-            "candidate.language must be a clean non-empty token without whitespace or control chars.",
+            "candidate.language must be a clean non-empty token.",
         )
         language = ""
+
     entrypoint = cand.get("entrypoint")
     if not _is_clean_token(entrypoint):
         add(
             "SPEC-CAND-ENTRYPOINT",
             "candidate.entrypoint",
             "HIGH",
-            "candidate.entrypoint must be a clean non-empty token without whitespace or control chars.",
+            "candidate.entrypoint must be a clean non-empty token.",
         )
         entrypoint = ""
     elif language.lower() == "python" and (not entrypoint.isidentifier() or keyword.iskeyword(entrypoint)):
@@ -315,18 +253,19 @@ def validate_spec_dict(
     seed_file: str | None = None
     output_schema: str | None = None
     for path_key in ("seed_file", "output_schema"):
-        if path_key in cand:
-            if not _is_safe_relative_path(cand[path_key]):
-                add(
-                    "SPEC-PATH-UNSAFE",
-                    f"candidate.{path_key}",
-                    "HIGH",
-                    f"candidate.{path_key} must be a safe relative path without traversal.",
-                )
-            elif path_key == "seed_file":
-                seed_file = cand[path_key]
-            else:
-                output_schema = cand[path_key]
+        if path_key not in cand:
+            continue
+        if not _is_safe_relative_path(cand[path_key]):
+            add(
+                "SPEC-PATH-UNSAFE",
+                f"candidate.{path_key}",
+                "HIGH",
+                f"candidate.{path_key} must be a safe relative path.",
+            )
+        elif path_key == "seed_file":
+            seed_file = cand[path_key]
+        else:
+            output_schema = cand[path_key]
 
     if "mutable_regions" in cand:
         mr = cand["mutable_regions"]
@@ -338,7 +277,10 @@ def validate_spec_dict(
                 "candidate.mutable_regions must be a list of non-empty strings.",
             )
 
-    # [evaluator]
+    return language, entrypoint, seed_file, output_schema
+
+
+def _validate_evaluator(ev: dict[str, Any], add: _AddIssue) -> tuple[str, str, str | None]:
     host_module: str | None = None
     if "host_module" in ev:
         if not _is_safe_relative_path(ev["host_module"]):
@@ -346,24 +288,26 @@ def validate_spec_dict(
                 "SPEC-PATH-UNSAFE",
                 "evaluator.host_module",
                 "HIGH",
-                "evaluator.host_module must be a safe relative path without traversal.",
+                "evaluator.host_module must be a safe relative path.",
             )
         else:
             host_module = ev["host_module"]
+
     if ev.get("recomputes_score") is not True:
         add(
             "SPEC-C06-SELF-SCORE",
             "evaluator.recomputes_score",
             "CRITICAL",
-            "evaluator.recomputes_score must be true (host must never trust candidate self-reported scores).",
+            "evaluator.recomputes_score must be true (C06).",
         )
     if ev.get("reject_non_finite") is not True:
         add(
             "SPEC-C07-NON-FINITE",
             "evaluator.reject_non_finite",
             "HIGH",
-            "evaluator.reject_non_finite must be true to block NaN/±inf score inflation.",
+            "evaluator.reject_non_finite must be true (C07).",
         )
+
     objective = ev.get("objective")
     if not isinstance(objective, str) or objective not in _ALLOWED_OBJECTIVES:
         add(
@@ -373,34 +317,78 @@ def validate_spec_dict(
             f"evaluator.objective must be one of {sorted(_ALLOWED_OBJECTIVES)}, got {objective!r}.",
         )
         objective = ""
+
     primary_metric = ev.get("primary_metric")
     if not _is_clean_token(primary_metric):
         add(
             "SPEC-EVAL-METRIC",
             "evaluator.primary_metric",
             "HIGH",
-            "evaluator.primary_metric must be a clean non-empty token without whitespace or control chars.",
+            "evaluator.primary_metric must be a clean non-empty token.",
         )
         primary_metric = ""
 
-    # [sandbox]
+    return objective, primary_metric, host_module
+
+
+def _validate_env_allowlist(raw_env: Any, add: _AddIssue) -> tuple[str, ...]:
+    if not isinstance(raw_env, list) or not all(isinstance(v, str) for v in raw_env):
+        add(
+            "SPEC-C01-ENV-ALLOWLIST",
+            "sandbox.env_allowlist",
+            "HIGH",
+            "sandbox.env_allowlist must be a list of strings.",
+        )
+        return ()
+    clean: list[str] = []
+    for var_name in raw_env:
+        if _SECRET_ENV_RE.search(var_name):
+            add(
+                "SPEC-C01-ENV-SECRET",
+                "sandbox.env_allowlist",
+                "CRITICAL",
+                f"Forbidden secret/wildcard var {var_name!r} in sandbox.env_allowlist.",
+            )
+        elif not _ENV_NAME_RE.match(var_name):
+            add(
+                "SPEC-C01-ENV-INVALID",
+                "sandbox.env_allowlist",
+                "HIGH",
+                f"Malformed env var name {var_name!r} in sandbox.env_allowlist.",
+            )
+        elif _HIJACK_ENV_RE.match(var_name):
+            add(
+                "SPEC-C01-ENV-HIJACK",
+                "sandbox.env_allowlist",
+                "CRITICAL",
+                f"Forbidden hijack var {var_name!r} in sandbox.env_allowlist.",
+            )
+        else:
+            clean.append(var_name)
+    return tuple(clean)
+
+
+def _validate_sandbox(
+    sb: dict[str, Any], add: _AddIssue
+) -> tuple[str, tuple[str, ...], float, int, str, str | None]:
     sb_mode = sb.get("mode")
     if not isinstance(sb_mode, str) or sb_mode not in _ALLOWED_SANDBOX_MODES:
         add(
             "SPEC-C01-SANDBOX-MODE",
             "sandbox.mode",
             "CRITICAL",
-            f"sandbox.mode must be one of {sorted(_ALLOWED_SANDBOX_MODES)} (in-process execution forbidden), got {sb_mode!r}.",
+            f"sandbox.mode must be one of {sorted(_ALLOWED_SANDBOX_MODES)}, got {sb_mode!r}.",
         )
         sb_mode = ""
-    network = sb.get("network")
-    if network != "deny":
+
+    if sb.get("network") != "deny":
         add(
             "SPEC-C01-NETWORK",
             "sandbox.network",
             "HIGH",
-            f"sandbox.network must be 'deny' to prevent secret exfiltration, got {network!r}.",
+            f"sandbox.network must be 'deny', got {sb.get('network')!r}.",
         )
+
     filesystem: str | None = None
     if "filesystem" in sb:
         fs_val = sb["filesystem"]
@@ -414,60 +402,27 @@ def validate_spec_dict(
         else:
             filesystem = fs_val
 
-    raw_env = sb.get("env_allowlist", [])
-    clean_env_list: list[str] = []
-    if not isinstance(raw_env, list) or not all(isinstance(v, str) for v in raw_env):
-        add(
-            "SPEC-C01-ENV-ALLOWLIST",
-            "sandbox.env_allowlist",
-            "HIGH",
-            "sandbox.env_allowlist must be a list of strings.",
-        )
-    else:
-        for var_name in raw_env:
-            if _SECRET_ENV_RE.search(var_name):
-                add(
-                    "SPEC-C01-ENV-SECRET",
-                    "sandbox.env_allowlist",
-                    "CRITICAL",
-                    f"Forbidden wildcard or secret-like variable {var_name!r} in sandbox.env_allowlist.",
-                )
-            elif not _ENV_NAME_RE.match(var_name):
-                add(
-                    "SPEC-C01-ENV-INVALID",
-                    "sandbox.env_allowlist",
-                    "HIGH",
-                    f"Malformed environment variable name {var_name!r} in sandbox.env_allowlist.",
-                )
-            elif _HIJACK_ENV_RE.match(var_name):
-                add(
-                    "SPEC-C01-ENV-HIJACK",
-                    "sandbox.env_allowlist",
-                    "CRITICAL",
-                    f"Forbidden interpreter/linker hijacking variable {var_name!r} in sandbox.env_allowlist.",
-                )
-            else:
-                clean_env_list.append(var_name)
+    env_allowlist = _validate_env_allowlist(sb.get("env_allowlist", []), add)
 
     timeout_raw = sb.get("timeout_seconds")
-    if not _is_finite_number(timeout_raw) or not (0 < float(timeout_raw) <= _MAX_TIMEOUT_SECONDS):
+    if not is_strict_finite_number(timeout_raw) or not (0 < float(timeout_raw) <= _MAX_TIMEOUT_SECONDS):
         add(
             "SPEC-SANDBOX-TIMEOUT",
             "sandbox.timeout_seconds",
             "HIGH",
-            f"sandbox.timeout_seconds must be a finite number in (0, {_MAX_TIMEOUT_SECONDS}], got {timeout_raw!r}.",
+            f"sandbox.timeout_seconds must be in (0, {_MAX_TIMEOUT_SECONDS}], got {timeout_raw!r}.",
         )
         timeout_val = 0.0
     else:
         timeout_val = float(timeout_raw)
 
     mem_raw = sb.get("memory_mb")
-    if not _is_strict_int(mem_raw) or not (_MIN_MEMORY_MB <= mem_raw <= _MAX_MEMORY_MB):
+    if not is_strict_int(mem_raw) or not (_MIN_MEMORY_MB <= mem_raw <= _MAX_MEMORY_MB):
         add(
             "SPEC-SANDBOX-MEMORY",
             "sandbox.memory_mb",
             "HIGH",
-            f"sandbox.memory_mb must be an integer in [{_MIN_MEMORY_MB}, {_MAX_MEMORY_MB}], got {mem_raw!r}.",
+            f"sandbox.memory_mb must be an int in [{_MIN_MEMORY_MB}, {_MAX_MEMORY_MB}], got {mem_raw!r}.",
         )
         mem_val = 0
     else:
@@ -479,27 +434,27 @@ def validate_spec_dict(
             "SPEC-C02-UNSAFE-IPC",
             "sandbox.ipc",
             "CRITICAL",
-            f"sandbox.ipc must be one of {sorted(_ALLOWED_IPC_MODES)} (pickle/dill/marshal forbidden), got {ipc!r}.",
+            f"sandbox.ipc must be one of {sorted(_ALLOWED_IPC_MODES)}, got {ipc!r}.",
         )
         ipc = ""
 
-    # [certification] (optional unless geometry.* domain; strict when present)
+    return sb_mode, env_allowlist, timeout_val, mem_val, ipc, filesystem
+
+
+def _validate_certification(
+    data: dict[str, Any], domain: str, add: _AddIssue
+) -> tuple[bool, float, tuple[str, ...], int]:
     cert_required = False
     exact_tol = 0.0
     certifiers_tuple: tuple[str, ...] = ()
     auto_repair_ulps = 0
+
     if "certification" in data:
         cert = data["certification"]
         if not isinstance(cert, dict):
             add("SPEC-CERT-TYPE", "certification", "HIGH", "[certification] must be a table.")
         else:
-            for extra in sorted(k for k in cert if k not in _ALLOWED_SECTION_KEYS["certification"]):
-                add(
-                    "SPEC-UNKNOWN-KEY",
-                    f"certification.{extra}",
-                    "HIGH",
-                    f"Unknown key {extra!r} in [certification] (fail-closed against typos).",
-                )
+            _check_unknown_keys("certification", cert, _ALLOWED_SECTION_KEYS["certification"], add)
             req_val = cert.get("required", False)
             if not isinstance(req_val, bool):
                 add(
@@ -518,7 +473,7 @@ def validate_spec_dict(
                         "SPEC-CERT-CERTIFIERS",
                         "certification.certifiers",
                         "HIGH",
-                        "certification.certifiers must be a list of clean non-empty identifier strings.",
+                        "certification.certifiers must be a list of clean identifier strings.",
                     )
                 else:
                     certifiers_tuple = tuple(raw_certs)
@@ -532,7 +487,7 @@ def validate_spec_dict(
                 )
 
             tol_raw = cert.get("exact_tolerance", 0.0)
-            if not _is_finite_number(tol_raw) or float(tol_raw) < 0.0:
+            if not is_strict_finite_number(tol_raw) or float(tol_raw) < 0.0:
                 add(
                     "SPEC-C08-LOOSE-TOL",
                     "certification.exact_tolerance",
@@ -544,14 +499,14 @@ def validate_spec_dict(
                     "SPEC-C08-LOOSE-TOL",
                     "certification.exact_tolerance",
                     "HIGH",
-                    f"certification.exact_tolerance {float(tol_raw):g} exceeds strict limit {_MAX_EXACT_TOLERANCE:g}.",
+                    f"certification.exact_tolerance {float(tol_raw):g} exceeds {_MAX_EXACT_TOLERANCE:g}.",
                 )
             else:
                 exact_tol = float(tol_raw)
 
             if "auto_repair_ulps" in cert:
                 ulps = cert["auto_repair_ulps"]
-                if not _is_strict_int(ulps) or ulps < 0:
+                if not is_strict_int(ulps) or ulps < 0:
                     add(
                         "SPEC-CERT-ULPS",
                         "certification.auto_repair_ulps",
@@ -567,102 +522,150 @@ def validate_spec_dict(
             "SPEC-C08-CERT-REQUIRED",
             "certification.required",
             "CRITICAL",
-            f"Domain {domain!r} requires [certification] with required = true (C08 exact certification).",
+            f"Domain {domain!r} requires [certification] with required = true (C08).",
         )
 
-    # [budget] (optional)
+    return cert_required, exact_tol, certifiers_tuple, auto_repair_ulps
+
+
+def _validate_budget(
+    data: dict[str, Any], add: _AddIssue
+) -> tuple[float | None, int | None, tuple[int, ...]]:
     max_cost: float | None = None
     max_iter: int | None = None
     seeds_tuple: tuple[int, ...] = ()
-    if "budget" in data:
-        bud = data["budget"]
-        if not isinstance(bud, dict):
-            add("SPEC-BUDGET-TYPE", "budget", "HIGH", "[budget] must be a table.")
-        else:
-            for extra in sorted(k for k in bud if k not in _ALLOWED_SECTION_KEYS["budget"]):
-                add(
-                    "SPEC-UNKNOWN-KEY",
-                    f"budget.{extra}",
-                    "HIGH",
-                    f"Unknown key {extra!r} in [budget] (fail-closed against typos).",
-                )
-            if "max_llm_cost_usd" in bud:
-                cost_raw = bud["max_llm_cost_usd"]
-                if not _is_finite_number(cost_raw) or float(cost_raw) < 0.0:
-                    add(
-                        "SPEC-BUDGET-COST",
-                        "budget.max_llm_cost_usd",
-                        "HIGH",
-                        f"budget.max_llm_cost_usd must be finite >= 0.0, got {cost_raw!r}.",
-                    )
-                else:
-                    max_cost = float(cost_raw)
-            if "max_iterations" in bud:
-                it_raw = bud["max_iterations"]
-                if not _is_strict_int(it_raw) or it_raw < 1:
-                    add(
-                        "SPEC-BUDGET-ITER",
-                        "budget.max_iterations",
-                        "HIGH",
-                        f"budget.max_iterations must be an integer >= 1, got {it_raw!r}.",
-                    )
-                else:
-                    max_iter = it_raw
-            if "seeds" in bud:
-                seeds_raw = bud["seeds"]
-                if (
-                    not isinstance(seeds_raw, list)
-                    or not seeds_raw
-                    or not all(_is_strict_int(s) for s in seeds_raw)
-                ):
-                    add(
-                        "SPEC-BUDGET-SEEDS",
-                        "budget.seeds",
-                        "MEDIUM",
-                        "budget.seeds must be a non-empty list of integers.",
-                    )
-                elif len(set(seeds_raw)) != len(seeds_raw):
-                    add(
-                        "SPEC-BUDGET-SEEDS",
-                        "budget.seeds",
-                        "MEDIUM",
-                        "budget.seeds must not contain duplicate seed values.",
-                    )
-                else:
-                    seeds_tuple = tuple(seeds_raw)
-            if "track_tokens_by_role" in bud and not isinstance(bud["track_tokens_by_role"], bool):
-                add(
-                    "SPEC-BUDGET-TOKENS",
-                    "budget.track_tokens_by_role",
-                    "MEDIUM",
-                    "budget.track_tokens_by_role must be boolean.",
-                )
+    if "budget" not in data:
+        return max_cost, max_iter, seeds_tuple
 
-    # [adapters] (optional)
-    adapter_pairs: list[tuple[str, str]] = []
-    if "adapters" in data:
-        ad = data["adapters"]
-        if not isinstance(ad, dict):
-            add("SPEC-ADAPTERS-TYPE", "adapters", "MEDIUM", "[adapters] must be a table.")
+    bud = data["budget"]
+    if not isinstance(bud, dict):
+        add("SPEC-BUDGET-TYPE", "budget", "HIGH", "[budget] must be a table.")
+        return max_cost, max_iter, seeds_tuple
+
+    _check_unknown_keys("budget", bud, _ALLOWED_SECTION_KEYS["budget"], add)
+    if "max_llm_cost_usd" in bud:
+        cost_raw = bud["max_llm_cost_usd"]
+        if not is_strict_finite_number(cost_raw) or float(cost_raw) < 0.0:
+            add(
+                "SPEC-BUDGET-COST",
+                "budget.max_llm_cost_usd",
+                "HIGH",
+                f"budget.max_llm_cost_usd must be finite >= 0.0, got {cost_raw!r}.",
+            )
         else:
-            for k in sorted(ad):
-                v = ad[k]
-                if not _is_clean_token(k):
-                    add(
-                        "SPEC-ADAPTERS-KEY",
-                        f"adapters.{k}",
-                        "MEDIUM",
-                        f"Adapter name {k!r} must be a clean non-empty identifier without whitespace.",
-                    )
-                elif not _is_safe_relative_path(v):
-                    add(
-                        "SPEC-PATH-UNSAFE",
-                        f"adapters.{k}",
-                        "HIGH",
-                        f"adapters.{k} must be a safe relative path without traversal.",
-                    )
-                else:
-                    adapter_pairs.append((str(k), v))
+            max_cost = float(cost_raw)
+    if "max_iterations" in bud:
+        it_raw = bud["max_iterations"]
+        if not is_strict_int(it_raw) or it_raw < 1:
+            add(
+                "SPEC-BUDGET-ITER",
+                "budget.max_iterations",
+                "HIGH",
+                f"budget.max_iterations must be >= 1, got {it_raw!r}.",
+            )
+        else:
+            max_iter = it_raw
+    if "seeds" in bud:
+        seeds_raw = bud["seeds"]
+        if not isinstance(seeds_raw, list) or not seeds_raw or not all(is_strict_int(s) for s in seeds_raw):
+            add(
+                "SPEC-BUDGET-SEEDS",
+                "budget.seeds",
+                "MEDIUM",
+                "budget.seeds must be a non-empty list of integers.",
+            )
+        elif len(set(seeds_raw)) != len(seeds_raw):
+            add(
+                "SPEC-BUDGET-SEEDS",
+                "budget.seeds",
+                "MEDIUM",
+                "budget.seeds must not contain duplicate seed values.",
+            )
+        else:
+            seeds_tuple = tuple(seeds_raw)
+    if "track_tokens_by_role" in bud and not isinstance(bud["track_tokens_by_role"], bool):
+        add(
+            "SPEC-BUDGET-TOKENS",
+            "budget.track_tokens_by_role",
+            "MEDIUM",
+            "budget.track_tokens_by_role must be boolean.",
+        )
+
+    return max_cost, max_iter, seeds_tuple
+
+
+def _validate_adapters(data: dict[str, Any], add: _AddIssue) -> tuple[tuple[str, str], ...]:
+    if "adapters" not in data:
+        return ()
+    ad = data["adapters"]
+    if not isinstance(ad, dict):
+        add("SPEC-ADAPTERS-TYPE", "adapters", "MEDIUM", "[adapters] must be a table.")
+        return ()
+    pairs: list[tuple[str, str]] = []
+    for k in sorted(ad):
+        v = ad[k]
+        if not _is_clean_token(k):
+            add(
+                "SPEC-ADAPTERS-KEY",
+                f"adapters.{k}",
+                "MEDIUM",
+                f"Adapter name {k!r} must be a clean identifier.",
+            )
+        elif not _is_safe_relative_path(v):
+            add("SPEC-PATH-UNSAFE", f"adapters.{k}", "HIGH", f"adapters.{k} must be a safe relative path.")
+        else:
+            pairs.append((str(k), v))
+    return tuple(pairs)
+
+
+def validate_spec_dict(
+    data: dict[str, Any],
+    *,
+    source_path: str = "<memory>",
+) -> SpecValidationReport:
+    """Validate a parsed ``problem.toml`` mapping against CUPEL security invariants."""
+    issues: list[SpecIssue] = []
+
+    def add(code: str, field_name: str, severity: str, message: str) -> None:
+        issues.append(SpecIssue(code=code, field=field_name, severity=severity, message=message))
+
+    if not isinstance(data, dict):
+        add("SPEC-ROOT-TYPE", "<root>", "CRITICAL", "TOML root must be a table.")
+        return SpecValidationReport(valid=False, path=source_path, spec=None, issues=tuple(issues))
+
+    _check_unknown_keys("", data, _ALLOWED_TOP_LEVEL_KEYS, add)
+
+    schema_version = data.get("schema_version")
+    if not isinstance(schema_version, str) or schema_version not in _SUPPORTED_SCHEMA_VERSIONS:
+        add(
+            "SPEC-SCHEMA-VERSION",
+            "schema_version",
+            "HIGH",
+            f"Unsupported or missing schema_version {schema_version!r}.",
+        )
+
+    tables: dict[str, dict[str, Any]] = {}
+    for section in ("problem", "candidate", "evaluator", "sandbox"):
+        raw_sec = data.get(section)
+        if not isinstance(raw_sec, dict):
+            add(
+                "SPEC-MISSING-SECTION",
+                section,
+                "CRITICAL",
+                f"Required section [{section}] is missing or not a table.",
+            )
+            tables[section] = {}
+        else:
+            _check_unknown_keys(section, raw_sec, _ALLOWED_SECTION_KEYS[section], add)
+            tables[section] = raw_sec
+
+    problem_id, domain, summary = _validate_problem(tables["problem"], add)
+    language, entrypoint, seed_file, output_schema = _validate_candidate(tables["candidate"], add)
+    objective, primary_metric, host_module = _validate_evaluator(tables["evaluator"], add)
+    sb_mode, env_allowlist, timeout_val, mem_val, ipc, filesystem = _validate_sandbox(tables["sandbox"], add)
+    cert_required, exact_tol, certifiers_tuple, auto_repair_ulps = _validate_certification(data, domain, add)
+    max_cost, max_iter, seeds_tuple = _validate_budget(data, add)
+    adapter_pairs = _validate_adapters(data, add)
 
     if issues:
         return SpecValidationReport(valid=False, path=source_path, spec=None, issues=tuple(issues))
@@ -679,7 +682,7 @@ def validate_spec_dict(
         primary_metric=primary_metric,
         sandbox_mode=sb_mode,
         network="deny",
-        env_allowlist=tuple(clean_env_list),
+        env_allowlist=env_allowlist,
         timeout_seconds=timeout_val,
         memory_mb=mem_val,
         ipc=ipc,
@@ -694,104 +697,31 @@ def validate_spec_dict(
         filesystem=filesystem,
         certifiers=certifiers_tuple,
         auto_repair_ulps=auto_repair_ulps,
-        adapters=tuple(adapter_pairs),
+        adapters=adapter_pairs,
     )
     return SpecValidationReport(valid=True, path=source_path, spec=spec, issues=())
 
 
 def load_and_validate_spec(path: str | Path) -> SpecValidationReport:
     """Load a ``problem.toml`` file safely (bounded size, no symlink/FIFO) and validate it."""
-    raw_path = os.fspath(path)
-    p_str = str(raw_path)
-    if "\x00" in p_str:
-        return SpecValidationReport(
-            valid=False,
-            path=repr(p_str),
-            spec=None,
-            issues=(
-                SpecIssue("SPEC-IO-ERROR", "<file>", "CRITICAL", "Spec path contains embedded NUL byte."),
-            ),
-        )
-
+    p_str = str(os.fspath(path))
+    safe_label = repr(p_str) if "\x00" in p_str else p_str
     try:
-        p = Path(p_str)
-        if p.is_symlink():
-            return SpecValidationReport(
-                valid=False,
-                path=p_str,
-                spec=None,
-                issues=(
-                    SpecIssue("SPEC-SYMLINK", "<file>", "HIGH", "Refusing to load symlinked spec file."),
-                ),
-            )
-        flags = (
-            os.O_RDONLY
-            | getattr(os, "O_NOFOLLOW", 0)
-            | getattr(os, "O_NONBLOCK", 0)
-            | getattr(os, "O_BINARY", 0)
-        )
-        fd = os.open(p_str, flags)
-    except (OSError, ValueError) as exc:
-        if isinstance(exc, OSError) and exc.errno == errno.ELOOP:
-            return SpecValidationReport(
-                valid=False,
-                path=p_str,
-                spec=None,
-                issues=(
-                    SpecIssue("SPEC-SYMLINK", "<file>", "HIGH", "Refusing to load symlinked spec file."),
-                ),
-            )
+        raw = read_regular_file_bounded(path, _MAX_SPEC_BYTES)
+    except SafeReadError as exc:
+        code_map = {
+            "symlink": ("SPEC-SYMLINK", "HIGH"),
+            "too_large": ("SPEC-TOO-LARGE", "HIGH"),
+            "not_regular": ("SPEC-IO-ERROR", "HIGH"),
+            "nul_path": ("SPEC-IO-ERROR", "CRITICAL"),
+            "io_error": ("SPEC-IO-ERROR", "CRITICAL"),
+        }
+        issue_code, sev = code_map.get(exc.code, ("SPEC-IO-ERROR", "CRITICAL"))
         return SpecValidationReport(
             valid=False,
-            path=p_str,
+            path=safe_label,
             spec=None,
-            issues=(SpecIssue("SPEC-IO-ERROR", "<file>", "CRITICAL", f"Cannot read spec file: {exc}"),),
-        )
-
-    try:
-        st = os.fstat(fd)
-        if not stat.S_ISREG(st.st_mode):
-            return SpecValidationReport(
-                valid=False,
-                path=p_str,
-                spec=None,
-                issues=(SpecIssue("SPEC-IO-ERROR", "<file>", "HIGH", "Spec path is not a regular file."),),
-            )
-        if st.st_size > _MAX_SPEC_BYTES:
-            return SpecValidationReport(
-                valid=False,
-                path=p_str,
-                spec=None,
-                issues=(
-                    SpecIssue(
-                        "SPEC-TOO-LARGE",
-                        "<file>",
-                        "HIGH",
-                        f"Spec file size ({st.st_size} bytes) exceeds limit ({_MAX_SPEC_BYTES} bytes).",
-                    ),
-                ),
-            )
-        with os.fdopen(fd, "rb") as fh:
-            fd = -1
-            raw = fh.read(_MAX_SPEC_BYTES + 1)
-    except OSError as exc:
-        return SpecValidationReport(
-            valid=False,
-            path=p_str,
-            spec=None,
-            issues=(SpecIssue("SPEC-IO-ERROR", "<file>", "CRITICAL", f"Failed reading spec file: {exc}"),),
-        )
-    finally:
-        if fd >= 0:
-            with contextlib.suppress(OSError):
-                os.close(fd)
-
-    if len(raw) > _MAX_SPEC_BYTES:
-        return SpecValidationReport(
-            valid=False,
-            path=p_str,
-            spec=None,
-            issues=(SpecIssue("SPEC-TOO-LARGE", "<file>", "HIGH", f"Spec exceeds {_MAX_SPEC_BYTES} bytes."),),
+            issues=(SpecIssue(issue_code, "<file>", sev, str(exc)),),
         )
 
     try:

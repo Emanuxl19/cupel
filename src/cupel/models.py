@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections import Counter
 from dataclasses import asdict, dataclass, field
 from enum import StrEnum
 from typing import Any
@@ -16,13 +17,16 @@ class Severity(StrEnum):
 
     @property
     def rank(self) -> int:
-        return {
-            Severity.CRITICAL: 4,
-            Severity.HIGH: 3,
-            Severity.MEDIUM: 2,
-            Severity.LOW: 1,
-            Severity.INFO: 0,
-        }[self]
+        return _SEVERITY_RANK[self]
+
+
+_SEVERITY_RANK: dict[Severity, int] = {
+    Severity.CRITICAL: 4,
+    Severity.HIGH: 3,
+    Severity.MEDIUM: 2,
+    Severity.LOW: 1,
+    Severity.INFO: 0,
+}
 
 
 @dataclass(slots=True)
@@ -67,6 +71,7 @@ class AuditReport:
         return max(self.findings, key=lambda f: f.severity.rank).severity
 
     def to_dict(self) -> dict[str, Any]:
+        counts_by_sev = Counter(f.severity for f in self.findings)
         return {
             "target": self.target,
             "target_id": self.target_id,
@@ -74,6 +79,6 @@ class AuditReport:
             "language": self.language,
             "parse_error": self.parse_error,
             "max_severity": self.max_severity.value if self.max_severity else None,
-            "counts": {sev.value: sum(1 for f in self.findings if f.severity == sev) for sev in Severity},
+            "counts": {sev.value: counts_by_sev.get(sev, 0) for sev in Severity},
             "findings": [f.to_dict() for f in self.findings],
         }

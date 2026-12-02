@@ -9,7 +9,6 @@ resource consumption, and zero execution of untrusted notebook/candidate code.
 from __future__ import annotations
 
 import ast
-import json
 import math
 import re
 from collections.abc import Sequence
@@ -17,6 +16,8 @@ from dataclasses import asdict, dataclass, field
 from fractions import Fraction
 from pathlib import Path
 from typing import Any, TypeGuard
+
+from cupel._notebook import extract_notebook_code_cells
 
 NumericLike = Fraction | int | float | str
 
@@ -98,8 +99,6 @@ def fraction_to_float_lo(q: Fraction) -> float:
         f = float(q)
     except OverflowError:
         return -math.inf if q < 0 else math.nextafter(math.inf, 0.0)
-    if not math.isfinite(f):
-        return f
     while math.isfinite(f) and Fraction(f) > q:
         f = math.nextafter(f, -math.inf)
     return f
@@ -111,8 +110,6 @@ def fraction_to_float_hi(q: Fraction) -> float:
         f = float(q)
     except OverflowError:
         return math.inf if q > 0 else math.nextafter(-math.inf, 0.0)
-    if not math.isfinite(f):
-        return f
     while math.isfinite(f) and Fraction(f) < q:
         f = math.nextafter(f, math.inf)
     return f
@@ -124,12 +121,9 @@ _MAX_FINITE_FLOAT = math.nextafter(math.inf, 0.0)
 def _safe_approx_float(q: Fraction) -> float:
     """Convert ``Fraction`` to a finite float64 (clamped to ±DBL_MAX) for JSON-safe reporting."""
     try:
-        f = float(q)
+        return float(q)
     except OverflowError:
         return -_MAX_FINITE_FLOAT if q < 0 else _MAX_FINITE_FLOAT
-    if math.isinf(f):
-        return -_MAX_FINITE_FLOAT if f < 0 else _MAX_FINITE_FLOAT
-    return f
 
 
 def _compute_max_adjustment_ulps(
@@ -145,8 +139,6 @@ def _compute_max_adjustment_ulps(
         try:
             orig_abs = float(abs(orig))
         except OverflowError:
-            return 10**18
-        if not math.isfinite(orig_abs):
             return 10**18
         unit_f = math.ulp(orig_abs) if orig_abs > 0.0 else math.ulp(1.0)
         ulps = math.ceil(delta / Fraction(unit_f))
@@ -221,13 +213,8 @@ def _safe_fraction_from_str(text: str) -> Fraction | None:
     if low in ("nan", "inf", "+inf", "-inf", "infinity", "+infinity", "-infinity"):
         return None
     exp_match = _SCI_EXP_RE.search(cleaned)
-    if exp_match:
-        try:
-            exp_val = int(exp_match.group(1))
-        except ValueError:
-            return None
-        if abs(exp_val) > _MAX_ABS_EXPONENT:
-            return None
+    if exp_match and abs(int(exp_match.group(1))) > _MAX_ABS_EXPONENT:
+        return None
     try:
         q = Fraction(cleaned)
     except (ValueError, ZeroDivisionError):
@@ -335,6 +322,18 @@ def _exact_circle_violations(
     return violations
 
 
+def _shrink_pair_deficit(ri: Fraction, rj: Fraction, deficit: Fraction) -> tuple[Fraction, Fraction]:
+    """Shrink two non-negative radii by ``deficit > 0`` while keeping both >= 0."""
+    half = deficit / 2
+    take_i = min(ri, half)
+    rem = deficit - take_i
+    take_j = min(rj, rem)
+    rem2 = rem - take_j
+    if rem2 > 0:
+        take_i += min(ri - take_i, rem2)
+    return ri - take_i, rj - take_j
+
+
 def _repair_circle_packing(
     centers: list[tuple[Fraction, Fraction]],
     radii: list[Fraction],
@@ -360,21 +359,57 @@ def _repair_circle_packing(
             rad_sum = repaired[i] + repaired[j]
             if rad_sum * rad_sum > dist_sq:
                 dist_lo = sqrt_interval(dist_sq, precision_bits=128).lo
-                deficit = rad_sum - dist_lo
-                if deficit > 0:
-                    half = deficit / 2
-                    take_i = min(repaired[i], half)
-                    rem = deficit - take_i
-                    take_j = min(repaired[j], rem)
-                    rem2 = rem - take_j
-                    if rem2 > 0:
-                        extra_i = min(repaired[i] - take_i, rem2)
-                        take_i += extra_i
-                    repaired[i] -= take_i
-                    repaired[j] -= take_j
+                repaired[i], repaired[j] = _shrink_pair_deficit(repaired[i], repaired[j], rad_sum - dist_lo)
 
     adjusted = tuple(i for i in range(n) if repaired[i] != radii[i])
     return repaired, adjusted
+
+
+def _invalid_cert_result(
+    target_id: str,
+    problem_type: str,
+    num_items: int,
+    violations: tuple[Violation, ...],
+) -> CertificationResult:
+    return CertificationResult(
+        target_id=target_id,
+        problem_type=problem_type,
+        num_items=num_items,
+        certified_valid=False,
+        score_lower_bound=0.0,
+        score_upper_bound=0.0,
+        violations=violations,
+    )
+
+
+def _convert_2d_exact_pairs(
+    centers: Sequence[Sequence[NumericLike]],
+    scalars: Sequence[NumericLike],
+    item_label: str,
+) -> tuple[list[tuple[Fraction, Fraction]], list[Fraction], list[Violation]]:
+    exact_centers: list[tuple[Fraction, Fraction]] = []
+    exact_scalars: list[Fraction] = []
+    violations: list[Violation] = []
+    for i, (pt, s_raw) in enumerate(zip(centers, scalars, strict=True)):
+        if len(pt) != 2:
+            raise ValueError(f"{item_label} center {i} must have 2 coordinates, got {len(pt)}")
+        x_f = _to_exact_fraction(pt[0])
+        y_f = _to_exact_fraction(pt[1])
+        s_f = _to_exact_fraction(s_raw)
+        if x_f is None or y_f is None or s_f is None:
+            violations.append(
+                Violation(
+                    kind="non_finite",
+                    indices=(i,),
+                    magnitude_approx=0.0,
+                    exact_excess="NaN/inf",
+                    detail=f"{item_label} {i} contains non-finite or out-of-range coordinate/size.",
+                )
+            )
+            continue
+        exact_centers.append((x_f, y_f))
+        exact_scalars.append(s_f)
+    return exact_centers, exact_scalars, violations
 
 
 def certify_circle_packing(
@@ -394,79 +429,28 @@ def certify_circle_packing(
     h_frac = _to_exact_fraction(height)
     if w_frac is None or h_frac is None or w_frac <= 0 or h_frac <= 0:
         kind = "non_finite" if (w_frac is None or h_frac is None) else "invalid_container"
-        return CertificationResult(
-            target_id=target_id,
-            problem_type="circle_packing",
-            num_items=len(radii),
-            certified_valid=False,
-            score_lower_bound=0.0,
-            score_upper_bound=0.0,
-            violations=(
-                Violation(
-                    kind=kind,
-                    indices=(),
-                    magnitude_approx=0.0,
-                    exact_excess="0",
-                    detail="Container width/height must be finite positive numbers.",
-                ),
-            ),
+        return _invalid_cert_result(
+            target_id,
+            "circle_packing",
+            len(radii),
+            (Violation(kind, (), 0.0, "0", "Container width/height must be finite positive numbers."),),
         )
 
-    exact_centers: list[tuple[Fraction, Fraction]] = []
-    exact_radii: list[Fraction] = []
-    non_finite_violations: list[Violation] = []
-
-    for i, (pt, r_raw) in enumerate(zip(centers, radii, strict=True)):
-        if len(pt) != 2:
-            raise ValueError(f"Center {i} must have 2 coordinates, got {len(pt)}")
-        x_f = _to_exact_fraction(pt[0])
-        y_f = _to_exact_fraction(pt[1])
-        r_f = _to_exact_fraction(r_raw)
-        if x_f is None or y_f is None or r_f is None:
-            non_finite_violations.append(
-                Violation(
-                    kind="non_finite",
-                    indices=(i,),
-                    magnitude_approx=0.0,
-                    exact_excess="NaN/inf",
-                    detail=f"Circle {i} contains non-finite or out-of-range coordinate/radius.",
-                )
-            )
-        else:
-            exact_centers.append((x_f, y_f))
-            exact_radii.append(r_f)
-
-    if non_finite_violations:
-        return CertificationResult(
-            target_id=target_id,
-            problem_type="circle_packing",
-            num_items=len(radii),
-            certified_valid=False,
-            score_lower_bound=0.0,
-            score_upper_bound=0.0,
-            violations=tuple(non_finite_violations),
-        )
+    exact_centers, exact_radii, non_finite = _convert_2d_exact_pairs(centers, radii, "Circle")
+    if non_finite:
+        return _invalid_cert_result(target_id, "circle_packing", len(radii), tuple(non_finite))
 
     violations = _exact_circle_violations(exact_centers, exact_radii, w_frac, h_frac)
     total_sum = sum(exact_radii, Fraction(0))
-    score_lo = fraction_to_float_lo(total_sum)
-    score_hi = fraction_to_float_hi(total_sum)
-
     repair_report: RepairReport | None = None
     if repair and violations:
-        repaired_radii, adjusted_indices = _repair_circle_packing(
-            exact_centers,
-            exact_radii,
-            w_frac,
-            h_frac,
-        )
+        repaired_radii, adjusted_indices = _repair_circle_packing(exact_centers, exact_radii, w_frac, h_frac)
         rem_violations = _exact_circle_violations(exact_centers, repaired_radii, w_frac, h_frac)
         repaired_sum = sum(repaired_radii, Fraction(0))
-        repaired_lo = fraction_to_float_lo(repaired_sum)
         repair_report = RepairReport(
             repaired_valid=len(rem_violations) == 0,
             original_score=_safe_approx_float(total_sum),
-            repaired_score=repaired_lo,
+            repaired_score=fraction_to_float_lo(repaired_sum),
             score_delta=_safe_approx_float(repaired_sum - total_sum),
             adjusted_indices=adjusted_indices,
             remaining_violations=len(rem_violations),
@@ -478,8 +462,8 @@ def certify_circle_packing(
         problem_type="circle_packing",
         num_items=len(exact_radii),
         certified_valid=len(violations) == 0,
-        score_lower_bound=score_lo,
-        score_upper_bound=score_hi,
+        score_lower_bound=fraction_to_float_lo(total_sum),
+        score_upper_bound=fraction_to_float_hi(total_sum),
         violations=tuple(violations),
         repair=repair_report,
         metadata={
@@ -491,73 +475,12 @@ def certify_circle_packing(
     )
 
 
-def certify_squares_in_square(
-    target_id: str,
-    centers: Sequence[Sequence[NumericLike]],
-    sides: Sequence[NumericLike],
-    *,
-    container_side: NumericLike = Fraction(1),
-) -> CertificationResult:
-    """Certify axis-aligned squares inside ``[0, L]^2`` in exact rational arithmetic."""
-    if len(centers) != len(sides):
-        raise ValueError(f"Mismatched lengths: {len(centers)} centers vs {len(sides)} sides")
-
-    side_l = _to_exact_fraction(container_side)
-    if side_l is None or side_l <= 0:
-        kind = "non_finite" if side_l is None else "invalid_container"
-        return CertificationResult(
-            target_id=target_id,
-            problem_type="squares_in_square",
-            num_items=len(sides),
-            certified_valid=False,
-            score_lower_bound=0.0,
-            score_upper_bound=0.0,
-            violations=(
-                Violation(
-                    kind=kind,
-                    indices=(),
-                    magnitude_approx=0.0,
-                    exact_excess="0",
-                    detail="container_side must be a finite positive number.",
-                ),
-            ),
-        )
-
-    exact_centers: list[tuple[Fraction, Fraction]] = []
-    exact_sides: list[Fraction] = []
+def _exact_square_violations(
+    exact_centers: list[tuple[Fraction, Fraction]],
+    exact_sides: list[Fraction],
+    side_l: Fraction,
+) -> tuple[list[Violation], Fraction]:
     violations: list[Violation] = []
-
-    for i, (pt, s_raw) in enumerate(zip(centers, sides, strict=True)):
-        if len(pt) != 2:
-            raise ValueError(f"Square center {i} must have 2 coordinates")
-        x_f = _to_exact_fraction(pt[0])
-        y_f = _to_exact_fraction(pt[1])
-        s_f = _to_exact_fraction(s_raw)
-        if x_f is None or y_f is None or s_f is None:
-            violations.append(
-                Violation(
-                    kind="non_finite",
-                    indices=(i,),
-                    magnitude_approx=0.0,
-                    exact_excess="NaN/inf",
-                    detail=f"Square {i} has non-finite or out-of-range coordinate/side.",
-                )
-            )
-            continue
-        exact_centers.append((x_f, y_f))
-        exact_sides.append(s_f)
-
-    if violations:
-        return CertificationResult(
-            target_id=target_id,
-            problem_type="squares_in_square",
-            num_items=len(sides),
-            certified_valid=False,
-            score_lower_bound=0.0,
-            score_upper_bound=0.0,
-            violations=tuple(violations),
-        )
-
     positive_area = sum((s * s for s in exact_sides if s > 0), Fraction(0))
     container_area = side_l * side_l
     if positive_area > container_area:
@@ -577,11 +500,11 @@ def certify_squares_in_square(
         if s < 0:
             violations.append(
                 Violation(
-                    kind="negative_side",
-                    indices=(i,),
-                    magnitude_approx=_safe_approx_float(-s),
-                    exact_excess=str(-s),
-                    detail=f"Square {i} has negative side {s}.",
+                    "negative_side",
+                    (i,),
+                    _safe_approx_float(-s),
+                    str(-s),
+                    f"Square {i} has negative side {s}.",
                 )
             )
             continue
@@ -596,11 +519,11 @@ def certify_squares_in_square(
                 approx_exc = _safe_approx_float(excess)
                 violations.append(
                     Violation(
-                        kind="boundary_violation",
-                        indices=(i,),
-                        magnitude_approx=approx_exc,
-                        exact_excess=str(excess),
-                        detail=f"Square {i} protrudes past {side_name} boundary by {excess} (~{approx_exc:.4g}).",
+                        "boundary_violation",
+                        (i,),
+                        approx_exc,
+                        str(excess),
+                        f"Square {i} protrudes past {side_name} boundary by {excess} (~{approx_exc:.4g}).",
                     )
                 )
 
@@ -611,125 +534,76 @@ def certify_squares_in_square(
         if si <= 0:
             continue
         for j in range(i + 1, n):
-            xj, yj = exact_centers[j]
             sj = exact_sides[j]
             if sj <= 0:
                 continue
             min_sep = (si + sj) * half
-            dx = abs(xi - xj)
-            dy = abs(yi - yj)
+            dx = abs(xi - exact_centers[j][0])
+            dy = abs(yi - exact_centers[j][1])
             if dx < min_sep and dy < min_sep:
-                overlap_x = min(si, sj, min_sep - dx)
-                overlap_y = min(si, sj, min_sep - dy)
-                overlap_area = overlap_x * overlap_y
+                ox = min(si, sj, min_sep - dx)
+                oy = min(si, sj, min_sep - dy)
+                area = ox * oy
                 violations.append(
                     Violation(
-                        kind="square_overlap",
-                        indices=(i, j),
-                        magnitude_approx=_safe_approx_float(min(overlap_x, overlap_y)),
-                        exact_excess=str(overlap_area),
-                        detail=(
-                            f"Squares ({i}, {j}) overlap by dx={overlap_x}, dy={overlap_y} "
-                            f"(overlap area {overlap_area})."
-                        ),
+                        "square_overlap",
+                        (i, j),
+                        _safe_approx_float(min(ox, oy)),
+                        str(area),
+                        f"Squares ({i}, {j}) overlap by dx={ox}, dy={oy} (overlap area {area}).",
                     )
                 )
+    return violations, positive_area
 
+
+def certify_squares_in_square(
+    target_id: str,
+    centers: Sequence[Sequence[NumericLike]],
+    sides: Sequence[NumericLike],
+    *,
+    container_side: NumericLike = Fraction(1),
+) -> CertificationResult:
+    """Certify axis-aligned squares inside ``[0, L]^2`` in exact rational arithmetic."""
+    if len(centers) != len(sides):
+        raise ValueError(f"Mismatched lengths: {len(centers)} centers vs {len(sides)} sides")
+
+    side_l = _to_exact_fraction(container_side)
+    if side_l is None or side_l <= 0:
+        kind = "non_finite" if side_l is None else "invalid_container"
+        return _invalid_cert_result(
+            target_id,
+            "squares_in_square",
+            len(sides),
+            (Violation(kind, (), 0.0, "0", "container_side must be a finite positive number."),),
+        )
+
+    exact_centers, exact_sides, non_finite = _convert_2d_exact_pairs(centers, sides, "Square")
+    if non_finite:
+        return _invalid_cert_result(target_id, "squares_in_square", len(sides), tuple(non_finite))
+
+    violations, positive_area = _exact_square_violations(exact_centers, exact_sides, side_l)
     exact_score = sum(exact_sides, Fraction(0))
     return CertificationResult(
         target_id=target_id,
         problem_type="squares_in_square",
-        num_items=n,
+        num_items=len(exact_sides),
         certified_valid=len(violations) == 0,
         score_lower_bound=fraction_to_float_lo(exact_score),
         score_upper_bound=fraction_to_float_hi(exact_score),
         violations=tuple(violations),
         metadata={
             "total_area_exact": str(positive_area),
-            "container_area_exact": str(container_area),
+            "container_area_exact": str(side_l * side_l),
             "exact_score": str(exact_score),
         },
     )
 
 
-def certify_tammes_sphere(
-    target_id: str,
-    points: Sequence[Sequence[NumericLike]],
-    *,
-    norm_tolerance: Fraction = Fraction(1, 10**12),
-) -> CertificationResult:
-    """Certify points on the unit sphere ``S^2`` and rigorously bound spherical min-distance.
-
-    Accounts for radial norm deviations ``| ||p_i|| - 1 |`` via triangle inequality:
-    ``||p_i/||p_i|| - p_j/||p_j|||| in [||p_i - p_j|| - e_i - e_j, ||p_i - p_j|| + e_i + e_j]``
-    clamped to ``[0, 2]``, with outward IEEE-754 float64 rounding.
-    """
-    exact_pts: list[tuple[Fraction, Fraction, Fraction]] = []
-    violations: list[Violation] = []
-
-    for i, pt in enumerate(points):
-        if len(pt) != 3:
-            raise ValueError(f"Sphere point {i} must have 3 coordinates, got {len(pt)}")
-        xf = _to_exact_fraction(pt[0])
-        yf = _to_exact_fraction(pt[1])
-        zf = _to_exact_fraction(pt[2])
-        if xf is None or yf is None or zf is None:
-            violations.append(
-                Violation(
-                    kind="non_finite",
-                    indices=(i,),
-                    magnitude_approx=0.0,
-                    exact_excess="NaN/inf",
-                    detail=f"Point {i} has non-finite or out-of-range coordinate.",
-                )
-            )
-            continue
-        exact_pts.append((xf, yf, zf))
-
-    if violations or len(exact_pts) < 2:
-        if not violations and len(exact_pts) < 2:
-            violations.append(
-                Violation(
-                    kind="insufficient_points",
-                    indices=(),
-                    magnitude_approx=0.0,
-                    exact_excess="0",
-                    detail="Tammes certification requires at least 2 points.",
-                )
-            )
-        return CertificationResult(
-            target_id=target_id,
-            problem_type="tammes_sphere",
-            num_items=len(points),
-            certified_valid=False,
-            score_lower_bound=0.0,
-            score_upper_bound=0.0,
-            violations=tuple(violations),
-        )
-
-    max_norm_err = Fraction(0)
-    radial_err_hi: list[Fraction] = []
-    for i, (x, y, z) in enumerate(exact_pts):
-        norm_sq = x * x + y * y + z * z
-        err = abs(norm_sq - 1)
-        if err > max_norm_err:
-            max_norm_err = err
-        if err > norm_tolerance:
-            approx_err = _safe_approx_float(err)
-            violations.append(
-                Violation(
-                    kind="sphere_norm_violation",
-                    indices=(i,),
-                    magnitude_approx=approx_err,
-                    exact_excess=str(err),
-                    detail=f"Point {i} has |norm^2 - 1| = {approx_err:.3e} > tolerance {_safe_approx_float(norm_tolerance):.3e}.",
-                )
-            )
-        norm_iv = sqrt_interval(norm_sq, precision_bits=128)
-        # Upper bound on | ||p_i|| - 1 |
-        rad_err = max(abs(norm_iv.lo - 1), abs(norm_iv.hi - 1))
-        radial_err_hi.append(rad_err)
-
+def _compute_tammes_pair_bounds(
+    exact_pts: list[tuple[Fraction, Fraction, Fraction]],
+    radial_err_hi: list[Fraction],
+    violations: list[Violation],
+) -> tuple[Fraction, Fraction, tuple[int, int]]:
     min_proj_lo: Fraction | None = None
     min_proj_hi: Fraction | None = None
     min_pair = (0, 1)
@@ -746,11 +620,11 @@ def certify_tammes_sphere(
             if d2 == 0:
                 violations.append(
                     Violation(
-                        kind="duplicate_points",
-                        indices=(i, j),
-                        magnitude_approx=0.0,
-                        exact_excess="0",
-                        detail=f"Points ({i}, {j}) are identical (distance = 0).",
+                        "duplicate_points",
+                        (i, j),
+                        0.0,
+                        "0",
+                        f"Points ({i}, {j}) are identical (distance = 0).",
                     )
                 )
             d_iv = sqrt_interval(d2, precision_bits=128)
@@ -764,14 +638,71 @@ def certify_tammes_sphere(
                 min_proj_hi = proj_hi
 
     assert min_proj_lo is not None and min_proj_hi is not None
-    # Ensure lo <= hi even across different minimizing pairs
-    if min_proj_lo > min_proj_hi:
-        min_proj_lo = min_proj_hi
+    assert min_proj_lo <= min_proj_hi
+    return min_proj_lo, min_proj_hi, min_pair
 
+
+def certify_tammes_sphere(
+    target_id: str,
+    points: Sequence[Sequence[NumericLike]],
+    *,
+    norm_tolerance: Fraction = Fraction(1, 10**12),
+) -> CertificationResult:
+    """Certify points on the unit sphere ``S^2`` and rigorously bound spherical min-distance."""
+    exact_pts: list[tuple[Fraction, Fraction, Fraction]] = []
+    violations: list[Violation] = []
+
+    for i, pt in enumerate(points):
+        if len(pt) != 3:
+            raise ValueError(f"Sphere point {i} must have 3 coordinates, got {len(pt)}")
+        xf, yf, zf = _to_exact_fraction(pt[0]), _to_exact_fraction(pt[1]), _to_exact_fraction(pt[2])
+        if xf is None or yf is None or zf is None:
+            violations.append(
+                Violation(
+                    "non_finite",
+                    (i,),
+                    0.0,
+                    "NaN/inf",
+                    f"Point {i} has non-finite or out-of-range coordinate.",
+                )
+            )
+            continue
+        exact_pts.append((xf, yf, zf))
+
+    if violations or len(exact_pts) < 2:
+        if not violations:
+            violations.append(
+                Violation(
+                    "insufficient_points", (), 0.0, "0", "Tammes certification requires at least 2 points."
+                )
+            )
+        return _invalid_cert_result(target_id, "tammes_sphere", len(points), tuple(violations))
+
+    max_norm_err = Fraction(0)
+    radial_err_hi: list[Fraction] = []
+    for i, (x, y, z) in enumerate(exact_pts):
+        norm_sq = x * x + y * y + z * z
+        err = abs(norm_sq - 1)
+        max_norm_err = max(max_norm_err, err)
+        if err > norm_tolerance:
+            approx_err = _safe_approx_float(err)
+            violations.append(
+                Violation(
+                    "sphere_norm_violation",
+                    (i,),
+                    approx_err,
+                    str(err),
+                    f"Point {i} has |norm^2 - 1| = {approx_err:.3e} > tolerance {_safe_approx_float(norm_tolerance):.3e}.",
+                )
+            )
+        norm_iv = sqrt_interval(norm_sq, precision_bits=128)
+        radial_err_hi.append(max(abs(norm_iv.lo - 1), abs(norm_iv.hi - 1)))
+
+    min_proj_lo, min_proj_hi, min_pair = _compute_tammes_pair_bounds(exact_pts, radial_err_hi, violations)
     return CertificationResult(
         target_id=target_id,
         problem_type="tammes_sphere",
-        num_items=n,
+        num_items=len(exact_pts),
         certified_valid=len(violations) == 0,
         score_lower_bound=fraction_to_float_lo(min_proj_lo),
         score_upper_bound=fraction_to_float_hi(min_proj_hi),
@@ -814,22 +745,102 @@ def _extract_single_line_lexeme(line_bytes: list[bytes], node: ast.AST) -> str |
 
 
 def _count_elements(val: Any, cap: int) -> int:
-    """Count total leaf elements in a nested structure, stopping early above ``cap``."""
-    if isinstance(val, list):
-        total = 1
-        for item in val:
-            total += _count_elements(item, cap - total)
-            if total > cap:
-                return total
-        return total
-    if isinstance(val, dict):
-        total = 1
-        for k, v in val.items():
-            total += _count_elements(k, cap - total) + _count_elements(v, cap - total)
-            if total > cap:
-                return total
-        return total
-    return 1
+    """Iteratively count total nodes/leaves in a nested structure, stopping early above ``cap``."""
+    if cap <= 0:
+        return 1
+    total = 0
+    stack: list[Any] = [val]
+    while stack:
+        cur = stack.pop()
+        total += 1
+        if total > cap:
+            return total
+        if isinstance(cur, list):
+            stack.extend(cur)
+        elif isinstance(cur, dict):
+            for k, v in cur.items():
+                stack.append(k)
+                stack.append(v)
+    return total
+
+
+def _eval_ast_constant(node: ast.Constant, line_bytes: list[bytes]) -> Any:
+    if isinstance(node.value, bool):
+        return None
+    if isinstance(node.value, int):
+        return Fraction(node.value) if node.value.bit_length() <= _MAX_RATIONAL_BITS else None
+    if isinstance(node.value, float):
+        if not math.isfinite(node.value):
+            return None
+        raw_seg = _extract_single_line_lexeme(line_bytes, node)
+        return _safe_fraction_from_str(raw_seg if raw_seg is not None else str(node.value))
+    if isinstance(node.value, str):
+        return node.value
+    return None
+
+
+def _eval_list_repeat(seq: list[Any], count: Fraction, budget: list[int]) -> list[Any] | None:
+    if count.denominator != 1:
+        return None
+    k = int(count)
+    if k < 0 or len(seq) * k > _MAX_AST_LIST_LEN:
+        return None
+    weight = _count_elements(seq, _MAX_AST_TOTAL_ELEMENTS)
+    if weight * k > budget[0]:
+        return None
+    budget[0] -= weight * max(0, k - 1)
+    return seq * k
+
+
+def _eval_ast_binop(
+    node: ast.BinOp,
+    line_bytes: list[bytes],
+    budget: list[int],
+    depth: int,
+) -> Any:
+    left = _eval_safe_ast(node.left, line_bytes, budget, depth + 1)
+    right = _eval_safe_ast(node.right, line_bytes, budget, depth + 1)
+    if isinstance(left, Fraction) and isinstance(right, Fraction):
+        res: Fraction | None = None
+        if isinstance(node.op, ast.Add):
+            res = left + right
+        elif isinstance(node.op, ast.Sub):
+            res = left - right
+        elif isinstance(node.op, ast.Mult):
+            res = left * right
+        elif isinstance(node.op, ast.Div) and right != 0:
+            res = left / right
+        return res if (res is not None and _rational_within_bounds(res)) else None
+    if isinstance(node.op, ast.Mult):
+        if isinstance(left, list) and isinstance(right, Fraction):
+            return _eval_list_repeat(left, right, budget)
+        if isinstance(right, list) and isinstance(left, Fraction):
+            return _eval_list_repeat(right, left, budget)
+    if (
+        isinstance(node.op, ast.Add)
+        and isinstance(left, list)
+        and isinstance(right, list)
+        and len(left) + len(right) <= _MAX_AST_LIST_LEN
+    ):
+        return left + right
+    return None
+
+
+def _eval_ast_dict(node: ast.Dict, line_bytes: list[bytes], budget: list[int], depth: int) -> Any:
+    if len(node.keys) > _MAX_AST_LIST_LEN or len(node.keys) > budget[0]:
+        return None
+    out_dict: dict[Any, Any] = {}
+    for k_node, v_node in zip(node.keys, node.values, strict=True):
+        if k_node is None:
+            return None
+        kv = _eval_safe_ast(k_node, line_bytes, budget, depth + 1)
+        if not isinstance(kv, (Fraction, str)):
+            return None
+        vv = _eval_safe_ast(v_node, line_bytes, budget, depth + 1)
+        if vv is None:
+            return None
+        out_dict[kv] = vv
+    return out_dict
 
 
 def _eval_safe_ast(
@@ -844,23 +855,7 @@ def _eval_safe_ast(
     budget[0] -= 1
 
     if isinstance(node, ast.Constant):
-        if isinstance(node.value, bool):
-            return None
-        if isinstance(node.value, int):
-            if node.value.bit_length() > _MAX_RATIONAL_BITS:
-                return None
-            return Fraction(node.value)
-        if isinstance(node.value, float):
-            if not math.isfinite(node.value):
-                return None
-            raw_seg = _extract_single_line_lexeme(line_bytes, node)
-            if raw_seg is not None:
-                return _safe_fraction_from_str(raw_seg)
-            return _safe_fraction_from_str(str(node.value))
-        if isinstance(node.value, str):
-            return node.value
-        return None
-
+        return _eval_ast_constant(node, line_bytes)
     if isinstance(node, ast.UnaryOp):
         inner = _eval_safe_ast(node.operand, line_bytes, budget, depth + 1)
         if isinstance(inner, Fraction):
@@ -869,47 +864,8 @@ def _eval_safe_ast(
             if isinstance(node.op, ast.UAdd):
                 return inner
         return None
-
     if isinstance(node, ast.BinOp):
-        left = _eval_safe_ast(node.left, line_bytes, budget, depth + 1)
-        right = _eval_safe_ast(node.right, line_bytes, budget, depth + 1)
-        if isinstance(left, Fraction) and isinstance(right, Fraction):
-            res: Fraction | None = None
-            if isinstance(node.op, ast.Add):
-                res = left + right
-            elif isinstance(node.op, ast.Sub):
-                res = left - right
-            elif isinstance(node.op, ast.Mult):
-                res = left * right
-            elif isinstance(node.op, ast.Div) and right != 0:
-                res = left / right
-            if res is not None and _rational_within_bounds(res):
-                return res
-            return None
-        if isinstance(node.op, ast.Mult):
-            if isinstance(left, list) and isinstance(right, Fraction) and right.denominator == 1:
-                k = int(right)
-                if k >= 0 and len(left) * k <= _MAX_AST_LIST_LEN:
-                    weight = _count_elements(left, _MAX_AST_TOTAL_ELEMENTS)
-                    if weight * k <= budget[0]:
-                        budget[0] -= weight * max(0, k - 1)
-                        return left * k
-            if isinstance(right, list) and isinstance(left, Fraction) and left.denominator == 1:
-                k = int(left)
-                if k >= 0 and len(right) * k <= _MAX_AST_LIST_LEN:
-                    weight = _count_elements(right, _MAX_AST_TOTAL_ELEMENTS)
-                    if weight * k <= budget[0]:
-                        budget[0] -= weight * max(0, k - 1)
-                        return right * k
-        if (
-            isinstance(node.op, ast.Add)
-            and isinstance(left, list)
-            and isinstance(right, list)
-            and len(left) + len(right) <= _MAX_AST_LIST_LEN
-        ):
-            return left + right
-        return None
-
+        return _eval_ast_binop(node, line_bytes, budget, depth)
     if isinstance(node, (ast.List, ast.Tuple)):
         if len(node.elts) > _MAX_AST_LIST_LEN or len(node.elts) > budget[0]:
             return None
@@ -920,33 +876,16 @@ def _eval_safe_ast(
                 return None
             out.append(val)
         return out
-
     if isinstance(node, ast.Dict):
-        if len(node.keys) > _MAX_AST_LIST_LEN or len(node.keys) > budget[0]:
-            return None
-        out_dict: dict[Any, Any] = {}
-        for k_node, v_node in zip(node.keys, node.values, strict=True):
-            if k_node is None:
-                return None
-            kv = _eval_safe_ast(k_node, line_bytes, budget, depth + 1)
-            if not isinstance(kv, (Fraction, str)):
-                return None
-            vv = _eval_safe_ast(v_node, line_bytes, budget, depth + 1)
-            if vv is None:
-                return None
-            out_dict[kv] = vv
-        return out_dict
-
+        return _eval_ast_dict(node, line_bytes, budget, depth)
     if isinstance(node, ast.Call):
-        func_name = ""
-        if isinstance(node.func, ast.Name):
-            func_name = node.func.id
-        elif isinstance(node.func, ast.Attribute):
-            func_name = node.func.attr
+        func_name = (
+            node.func.id
+            if isinstance(node.func, ast.Name)
+            else (node.func.attr if isinstance(node.func, ast.Attribute) else "")
+        )
         if func_name in ("array", "asarray", "float64", "float32", "float") and node.args:
             return _eval_safe_ast(node.args[0], line_bytes, budget, depth + 1)
-        return None
-
     return None
 
 
@@ -955,70 +894,56 @@ def _is_relevant_top_var(name: str) -> bool:
     return name.startswith(("centers_", "radii_", "width_", "height_")) or "tammes" in low
 
 
+def _extract_square_func_locals(fn: ast.FunctionDef, line_bytes: list[bytes]) -> dict[str, Any]:
+    locals_map: dict[str, Any] = {}
+    for sub in fn.body:
+        if not (
+            isinstance(sub, ast.Assign)
+            and len(sub.targets) == 1
+            and isinstance(sub.targets[0], ast.Name)
+            and sub.targets[0].id in ("centers", "sides")
+        ):
+            continue
+        val = _eval_safe_ast(sub.value, line_bytes, [_MAX_AST_TOTAL_ELEMENTS])
+        if val is not None:
+            locals_map[sub.targets[0].id] = val
+    return locals_map
+
+
+def _extract_cell_assignments(
+    cleaned_cell: str,
+    top_assigns: dict[str, Any],
+    func_assigns: dict[str, dict[str, Any]],
+) -> None:
+    try:
+        tree = ast.parse(cleaned_cell)
+    except (SyntaxError, RecursionError, ValueError):
+        return
+    line_bytes = [ln.encode("utf-8") for ln in cleaned_cell.split("\n")]
+    for stmt in tree.body:
+        if isinstance(stmt, ast.Assign) and len(stmt.targets) == 1 and isinstance(stmt.targets[0], ast.Name):
+            var_name = stmt.targets[0].id
+            if _is_relevant_top_var(var_name):
+                val = _eval_safe_ast(stmt.value, line_bytes, [_MAX_AST_TOTAL_ELEMENTS])
+                if val is not None:
+                    top_assigns[var_name] = val
+        elif isinstance(stmt, ast.FunctionDef) and "square" in stmt.name.lower():
+            locals_map = _extract_square_func_locals(stmt, line_bytes)
+            if locals_map:
+                func_assigns[stmt.name] = locals_map
+
+
 def _extract_notebook_assignments(path: Path) -> tuple[dict[str, Any], dict[str, dict[str, Any]]]:
     """Return ``(top_level_assigns, func_local_assigns)`` extracted via bounded pure AST."""
     try:
-        nb = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError, UnicodeDecodeError):
-        return {}, {}
-
-    if not isinstance(nb, dict):
-        return {}, {}
-    cells = nb.get("cells")
-    if not isinstance(cells, list):
+        cells = extract_notebook_code_cells(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError, UnicodeDecodeError):
         return {}, {}
 
     top_assigns: dict[str, Any] = {}
     func_assigns: dict[str, dict[str, Any]] = {}
-
-    for cell in cells:
-        if not isinstance(cell, dict) or cell.get("cell_type") != "code":
-            continue
-        raw_src = cell.get("source", [])
-        if isinstance(raw_src, str):
-            lines = raw_src.splitlines()
-        elif isinstance(raw_src, list):
-            lines = [s.rstrip("\r\n") for s in raw_src if isinstance(s, str)]
-        else:
-            continue
-
-        cleaned = "\n".join(f"# {ln}" if ln.lstrip().startswith(("%", "!")) else ln for ln in lines)
-        try:
-            tree = ast.parse(cleaned)
-        except (SyntaxError, RecursionError, ValueError):
-            continue
-
-        line_bytes = [ln.encode("utf-8") for ln in cleaned.split("\n")]
-
-        for stmt in tree.body:
-            if (
-                isinstance(stmt, ast.Assign)
-                and len(stmt.targets) == 1
-                and isinstance(stmt.targets[0], ast.Name)
-            ):
-                var_name = stmt.targets[0].id
-                if not _is_relevant_top_var(var_name):
-                    continue
-                budget = [_MAX_AST_TOTAL_ELEMENTS]
-                val = _eval_safe_ast(stmt.value, line_bytes, budget)
-                if val is not None:
-                    top_assigns[var_name] = val
-            elif isinstance(stmt, ast.FunctionDef) and "square" in stmt.name.lower():
-                locals_map: dict[str, Any] = {}
-                for sub in stmt.body:
-                    if (
-                        isinstance(sub, ast.Assign)
-                        and len(sub.targets) == 1
-                        and isinstance(sub.targets[0], ast.Name)
-                        and sub.targets[0].id in ("centers", "sides")
-                    ):
-                        budget = [_MAX_AST_TOTAL_ELEMENTS]
-                        val = _eval_safe_ast(sub.value, line_bytes, budget)
-                        if val is not None:
-                            locals_map[sub.targets[0].id] = val
-                if locals_map:
-                    func_assigns[stmt.name] = locals_map
-
+    for cleaned in cells:
+        _extract_cell_assignments(cleaned, top_assigns, func_assigns)
     return top_assigns, func_assigns
 
 
