@@ -8,8 +8,8 @@
 #>
 [CmdletBinding()]
 param(
-    [double]$MinLineCoverage = 73.0,
-    [double]$MinBranchCoverage = 63.0,
+    [double]$MinLineCoverage = 79.0,
+    [double]$MinBranchCoverage = 70.0,
     [switch]$SkipFormatCheck
 )
 
@@ -61,6 +61,7 @@ Invoke-Gate "G2/G3 - Unit Tests + Architecture Fitness + Coverage Ratchet (Lines
     uv run --no-project --python 3.13 --with coverage python -m coverage report -m
     if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
+    New-Item -ItemType Directory -Force -Path ".cupel_cache" | Out-Null
     uv run --no-project --python 3.13 --with coverage python -m coverage json -o .cupel_cache/coverage.json
     if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
@@ -83,9 +84,11 @@ if line_pct < min_line or branch_pct < min_branch:
     $covCheck | uv run --no-project --python 3.13 python - $MinLineCoverage $MinBranchCoverage
 }
 
-# G4: Formal regression benchmark
-Invoke-Gate "G4 - CUPEL Formal Regression Benchmark (corpus/regression-v0.json)" {
+# G4: Formal regression + synthetic holdout benchmarks
+Invoke-Gate "G4 - CUPEL Formal Benchmarks (regression-v0 + synthetic holdout-v0)" {
     uv run --no-project --python 3.13 python -m cupel.cli benchmark corpus/regression-v0.json
+    if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+    uv run --no-project --python 3.13 python -m cupel.cli benchmark corpus/holdout-v0.json
 }
 
 Write-Host ""

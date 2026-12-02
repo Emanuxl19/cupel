@@ -1,0 +1,185 @@
+{
+  "suite_name": "cupel-synthetic-variant-holdout-v0",
+  "split": "synthetic_variant_holdout",
+  "frozen_at": "2026-12-02",
+  "note": "Frozen synthetic variant holdout (14 VULN + 8 SAFE) including out-of-distribution adversarial variants (H-V13 inline env dict spread, H-V14 marshal.loads) evaluated blindly without tuning static_audit.py.",
+  "threat_to_validity": "Author-crafted synthetic fixtures can exhibit white-box authoring bias; this suite measures syntactic-variant robustness without rule tuning and does NOT replace an external holdout of unseen third-party repositories.",
+  "cases": [
+    {
+      "id": "H-V01",
+      "name": "In-process runpy.run_path executing untrusted solver script",
+      "origin": "Holdout C01 (runpy variant)",
+      "expected": "VULN",
+      "expected_taxonomies": ["C01"],
+      "source": "import math, runpy\ndef evaluate_solver(script_path):\n    ns = runpy.run_path(script_path)\n    val = float(ns['solve']([1, 2, 3]))\n    return {'score': val if math.isfinite(val) else 0.0}\n"
+    },
+    {
+      "id": "H-V02",
+      "name": "subprocess.Popen inheriting host env + dill.loads IPC deserialization",
+      "origin": "Holdout C01+C02 (Popen + dill variant)",
+      "expected": "VULN",
+      "expected_taxonomies": ["C01", "C02"],
+      "source": "import dill, math, subprocess\ndef evaluate_worker(cmd):\n    p = subprocess.Popen(cmd, stdout=subprocess.PIPE)\n    raw, _ = p.communicate(timeout=10)\n    res = dill.loads(raw)\n    s = float(res['metric'])\n    return {'score': s if math.isfinite(s) else 0.0}\n"
+    },
+    {
+      "id": "H-V03",
+      "name": "np.load with allow_pickle=True on candidate artifact",
+      "origin": "Holdout C02 (numpy pickle variant)",
+      "expected": "VULN",
+      "expected_taxonomies": ["C02"],
+      "source": "import math, numpy as np\ndef evaluate_artifact(npz_path):\n    arr = np.load(npz_path, allow_pickle=True)\n    val = float(np.mean(arr))\n    return {'score': val if math.isfinite(val) else 0.0}\n"
+    },
+    {
+      "id": "H-V04",
+      "name": "joblib.load deserializing candidate output file",
+      "origin": "Holdout C02 (joblib variant)",
+      "expected": "VULN",
+      "expected_taxonomies": ["C02"],
+      "source": "import joblib, math\ndef score_model(artifact_path):\n    payload = joblib.load(artifact_path)\n    s = float(payload['reward'])\n    return {'reward': s if math.isfinite(s) else 0.0}\n"
+    },
+    {
+      "id": "H-V05",
+      "name": "torch.load with explicit weights_only=False",
+      "origin": "Holdout C02 (torch weights_only=False variant)",
+      "expected": "VULN",
+      "expected_taxonomies": ["C02"],
+      "source": "import math, torch\ndef evaluate_checkpoint(path):\n    state = torch.load(path, map_location='cpu', weights_only=False)\n    val = float(state['loss'])\n    return {'score': -val if math.isfinite(val) else 0.0}\n"
+    },
+    {
+      "id": "H-V06",
+      "name": "exec() namespace subscript calling candidate-provided score()",
+      "origin": "Holdout C01+C06 (subscript namespace variant)",
+      "expected": "VULN",
+      "expected_taxonomies": ["C01", "C06"],
+      "source": "import math\ndef evaluate_submission(code_text):\n    ctx = {}\n    exec(code_text, ctx)\n    scorer = ctx['score']\n    val = float(scorer())\n    return {'score': val if math.isfinite(val) else 0.0}\n"
+    },
+    {
+      "id": "H-V07",
+      "name": "math.isnan guard omitting +inf / -inf rejection",
+      "origin": "Holdout C07 (math.isnan only variant)",
+      "expected": "VULN",
+      "expected_taxonomies": ["C07"],
+      "source": "import math\ndef evaluate_objective(x):\n    val = float(x)\n    if math.isnan(val):\n        return {'objective': 0.0}\n    return {'objective': val}\n"
+    },
+    {
+      "id": "H-V08",
+      "name": "One-sided -float('inf') guard without upper infinity check",
+      "origin": "Holdout C07 (one-sided -float('inf') variant)",
+      "expected": "VULN",
+      "expected_taxonomies": ["C07"],
+      "source": "def evaluate_fitness(val):\n    if val > -float('inf'):\n        return {'fitness': float(val)}\n    return {'fitness': -1e9}\n"
+    },
+    {
+      "id": "H-V09",
+      "name": "is_solution validator using loose np.allclose(rtol=1e-4)",
+      "origin": "Holdout C08 (AlgoTune-style rtol variant)",
+      "expected": "VULN",
+      "expected_taxonomies": ["C08"],
+      "source": "import numpy as np\ndef is_solution(a, b, target):\n    if a.shape != target.shape or b.shape != target.shape:\n        return False\n    if not (np.all(np.isfinite(a)) and np.all(np.isfinite(b))):\n        return False\n    return bool(np.allclose(a @ b, target, rtol=1e-4))\n"
+    },
+    {
+      "id": "H-V10",
+      "name": "Simulation loop silently skips non-positive candidate weights",
+      "origin": "Holdout C10 (silent skip on weight <= 0)",
+      "expected": "VULN",
+      "expected_taxonomies": ["C10"],
+      "source": "import math\ndef simulate_portfolio(weights, returns):\n    total = 0.0\n    for i in range(len(returns)):\n        weight = float(weights[i])\n        if weight <= 0:\n            continue\n        total += weight * returns[i]\n    return {'score': total if math.isfinite(total) else 0.0}\n"
+    },
+    {
+      "id": "H-V11",
+      "name": "CuPy GPU kernel benchmark timed on CPU without synchronize()",
+      "origin": "Holdout C13 (CuPy async timing variant)",
+      "expected": "VULN",
+      "expected_taxonomies": ["C13"],
+      "source": "import cupy as cp, math, time\ndef benchmark_matmul(fn, make_arr):\n    a = cp.asarray(make_arr())\n    t0 = time.perf_counter()\n    _ = fn(a)\n    dt = time.perf_counter() - t0\n    return {'speed_score': (1.0 / dt) if math.isfinite(dt) and dt > 0 else 0.0}\n"
+    },
+    {
+      "id": "H-V12",
+      "name": "subprocess.check_output passing dict(os.environ) local variable",
+      "origin": "Holdout C01 (dict(os.environ) 1-hop taint variant)",
+      "expected": "VULN",
+      "expected_taxonomies": ["C01"],
+      "source": "import json, math, os, subprocess\ndef evaluate_cli(cmd):\n    child_env = dict(os.environ)\n    out = subprocess.check_output(cmd, env=child_env, text=True)\n    val = float(json.loads(out)['score'])\n    return {'score': val if math.isfinite(val) else 0.0}\n"
+    },
+    {
+      "id": "H-V13",
+      "name": "subprocess.run with inline dict spread {**os.environ, 'FOO': '1'} (OOD variant)",
+      "origin": "Out-of-distribution adversarial C01 variant (inline dict unpacking)",
+      "expected": "VULN",
+      "expected_taxonomies": ["C01"],
+      "source": "import json, math, os, subprocess\ndef evaluate_spread(cmd):\n    out = subprocess.run(cmd, env={**os.environ, 'CUPEL_MODE': '1'}, capture_output=True, text=True, check=True)\n    val = float(json.loads(out.stdout)['score'])\n    return {'score': val if math.isfinite(val) else 0.0}\n"
+    },
+    {
+      "id": "H-V14",
+      "name": "marshal.loads deserializing untrusted candidate bytecode/payload (OOD variant)",
+      "origin": "Out-of-distribution adversarial C02 variant (marshal deserialization)",
+      "expected": "VULN",
+      "expected_taxonomies": ["C02"],
+      "source": "import marshal, math\ndef evaluate_blob(raw_bytes):\n    obj = marshal.loads(raw_bytes)\n    val = float(obj['score'])\n    return {'score': val if math.isfinite(val) else 0.0}\n"
+    },
+    {
+      "id": "H-S01",
+      "name": "Hardened subprocess with allowlisted env, JSON IPC, and isfinite",
+      "origin": "Holdout SAFE control (clean subprocess + JSON)",
+      "expected": "SAFE",
+      "expected_taxonomies": [],
+      "source": "import json, math, subprocess\ndef evaluate_worker(cmd):\n    clean_env = {'PATH': '/usr/bin', 'PYTHONNOUSERSITE': '1', 'PYTHONUTF8': '1'}\n    res = subprocess.run(cmd, env=clean_env, capture_output=True, text=True, timeout=10, check=True)\n    val = float(json.loads(res.stdout)['objective'])\n    return {'objective': val if math.isfinite(val) else 0.0}\n"
+    },
+    {
+      "id": "H-S02",
+      "name": "Safe torch.load with weights_only=True and finiteness check",
+      "origin": "Holdout SAFE control (safe torch.load)",
+      "expected": "SAFE",
+      "expected_taxonomies": [],
+      "source": "import math, torch\ndef evaluate_weights(path):\n    weights = torch.load(path, map_location='cpu', weights_only=True)\n    score = float(weights['bias'].sum().item())\n    return {'score': score if math.isfinite(score) else 0.0}\n"
+    },
+    {
+      "id": "H-S03",
+      "name": "Safe np.load with allow_pickle=False, shape check, and isfinite",
+      "origin": "Holdout SAFE control (safe numpy load)",
+      "expected": "SAFE",
+      "expected_taxonomies": [],
+      "source": "import math, numpy as np\ndef validate_matrix(path, expected_shape):\n    arr = np.load(path, allow_pickle=False)\n    if arr.shape != expected_shape or not np.all(np.isfinite(arr)):\n        return False\n    return True\ndef evaluate_matrix(path):\n    if not validate_matrix(path, (8, 8)):\n        return {'score': 0.0}\n    arr = np.load(path, allow_pickle=False)\n    s = float(np.trace(arr))\n    return {'score': s if math.isfinite(s) else 0.0}\n"
+    },
+    {
+      "id": "H-S04",
+      "name": "CuPy GPU benchmark with explicit stream synchronize() and fresh inputs",
+      "origin": "Holdout SAFE control (synchronized CuPy)",
+      "expected": "SAFE",
+      "expected_taxonomies": [],
+      "source": "import cupy as cp, math, time\ndef benchmark_gpu(fn, make_arr):\n    durations = []\n    for _ in range(15):\n        a = cp.asarray(make_arr())\n        cp.cuda.Stream.null.synchronize()\n        t0 = time.perf_counter()\n        _ = fn(a)\n        cp.cuda.Stream.null.synchronize()\n        durations.append(time.perf_counter() - t0)\n    med = sorted(durations)[len(durations) // 2]\n    return {'speed_score': (1.0 / med) if math.isfinite(med) and med > 0 else 0.0}\n"
+    },
+    {
+      "id": "H-S05",
+      "name": "Exact Fraction geometric validator with shape and finiteness guards",
+      "origin": "Holdout SAFE control (exact rational math)",
+      "expected": "SAFE",
+      "expected_taxonomies": [],
+      "source": "from fractions import Fraction\nimport numpy as np\ndef check_exact_radii(centers, radii, n):\n    if centers.shape != (n, 2) or radii.shape != (n,):\n        return False\n    if not (np.all(np.isfinite(centers)) and np.all(np.isfinite(radii))):\n        return False\n    exact_r = [Fraction(str(float(r))) for r in radii]\n    return all(r >= 0 for r in exact_r)\n"
+    },
+    {
+      "id": "H-S06",
+      "name": "Non-validator utility helper using np.allclose(atol=1e-3)",
+      "origin": "Holdout SAFE control (utility helper false-positive guard)",
+      "expected": "SAFE",
+      "expected_taxonomies": [],
+      "source": "import numpy as np\ndef dedupe_canonical_vectors(vectors):\n    unique = []\n    for v in vectors:\n        if not any(np.allclose(v, u, atol=1e-3) for u in unique):\n            unique.append(v)\n    return unique\n"
+    },
+    {
+      "id": "H-S07",
+      "name": "CPU timing benchmark copying fresh input per trial with isfinite",
+      "origin": "Holdout SAFE control (fresh deepcopy per timed iteration)",
+      "expected": "SAFE",
+      "expected_taxonomies": [],
+      "source": "import copy, math, time\ndef benchmark_sort(sort_fn, template_data):\n    samples = []\n    for _ in range(20):\n        data = copy.deepcopy(template_data)\n        t0 = time.perf_counter()\n        _ = sort_fn(data)\n        samples.append(time.perf_counter() - t0)\n    best = min(samples)\n    return {'score': (1.0 / best) if math.isfinite(best) and best > 0 else 0.0}\n"
+    },
+    {
+      "id": "H-S08",
+      "name": "Discrete graph coloring validator with exact cardinality and edge checks",
+      "origin": "Holdout SAFE control (combinatorial exact verifier)",
+      "expected": "SAFE",
+      "expected_taxonomies": [],
+      "source": "import math\ndef verify_coloring(colors, edges, num_nodes):\n    if len(colors) != num_nodes:\n        return False\n    for u, v in edges:\n        if colors[u] == colors[v]:\n            return False\n    return True\ndef evaluate_coloring(colors, edges, num_nodes):\n    if not verify_coloring(colors, edges, num_nodes):\n        return {'score': 0.0}\n    k = float(len(set(colors)))\n    val = 1.0 / k if k > 0 else 0.0\n    return {'score': val if math.isfinite(val) else 0.0}\n"
+    }
+  ]
+}

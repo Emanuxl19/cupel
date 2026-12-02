@@ -161,7 +161,7 @@ def main(argv: list[str] | None = None) -> int:
                         f"  [MISS {c.outcome}] {c.case_id} ({c.name}): "
                         f"expected={c.expected_taxonomies}, got={c.detected_taxonomies}"
                     )
-        return 0
+        return 0 if metrics.passes_go_criterion_3 else 1
 
     if args.command == "certify":
         cert_results = audit_tao_path(args.path)
