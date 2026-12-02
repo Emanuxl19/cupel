@@ -6,7 +6,7 @@ import json
 import unittest
 
 from cupel.models import Severity
-from cupel.static_audit import audit_source
+from cupel.static_audit import _SCORING_NAME_HINTS, _VALIDATOR_NAME_HINTS, _has_name_hint, audit_source
 
 
 class TestStaticAudit(unittest.TestCase):
@@ -169,6 +169,116 @@ for r in [np.eye(3)]:
         rep = audit_source(code, target="dedup_rotations.py")
         rules = {f.rule_id for f in rep.findings}
         self.assertNotIn("C08-LOOSE-TOLERANCE", rules)
+
+    def test_c07_no_finite_guard_ignores_pure_math_helpers_but_flags_evaluator_boundaries(self) -> None:
+        # Pure mathematical / statistical helpers without score dict or candidate boundary must NOT FP
+        pure_geo = (
+            "import numpy as np\ndef geometric_mean_speed_ratio(a, b):\n    return float(np.prod(a / b))\n"
+        )
+        self.assertEqual(audit_source(pure_geo, target="geo.py").actionable_findings, [])
+
+        pure_stat = (
+            "from scipy import stats\n"
+            "def t_test_mean_score(base, cand):\n"
+            "    return float(stats.ttest_ind(base, cand).pvalue)\n"
+        )
+        self.assertEqual(audit_source(pure_stat, target="stat.py").actionable_findings, [])
+
+        # Evaluator returning metric dict MUST still trigger C07-NO-FINITE-GUARD
+        score_dict = "def evaluate_metric(val):\n    return {'combined_score': float(val)}\n"
+        rules_dict = {f.rule_id for f in audit_source(score_dict, target="dict.py").findings}
+        self.assertIn("C07-NO-FINITE-GUARD", rules_dict)
+
+        # Evaluator crossing a candidate execution/IPC boundary returning bare float MUST trigger C07-NO-FINITE-GUARD
+        ipc_eval = (
+            "import json, subprocess\n"
+            "def evaluate_worker(cmd):\n"
+            "    proc = subprocess.run(cmd, env={'PATH': '/usr/bin'}, capture_output=True, text=True, check=True)\n"
+            "    return float(json.loads(proc.stdout)['val'])\n"
+        )
+        rules_ipc = {f.rule_id for f in audit_source(ipc_eval, target="ipc.py").findings}
+        self.assertIn("C07-NO-FINITE-GUARD", rules_ipc)
+
+    def test_c01_detects_env_dict_spread_and_union_without_flagging_single_key_allowlist(self) -> None:
+        spread_inline = (
+            "import math, os, subprocess\n"
+            "def evaluate(cmd):\n"
+            "    subprocess.run(cmd, env={**os.environ, 'FOO': '1'}, check=True)\n"
+            "    return {'score': 1.0 if math.isfinite(1.0) else 0.0}\n"
+        )
+        self.assertIn("C01-ENV-INHERIT", {f.rule_id for f in audit_source(spread_inline).findings})
+
+        union_inline = (
+            "import math, os, subprocess\n"
+            "def evaluate(cmd):\n"
+            "    subprocess.run(cmd, env=os.environ | {'FOO': '1'}, check=True)\n"
+            "    return {'score': 1.0 if math.isfinite(1.0) else 0.0}\n"
+        )
+        self.assertIn("C01-ENV-INHERIT", {f.rule_id for f in audit_source(union_inline).findings})
+
+        spread_hop = (
+            "import math, os, subprocess\n"
+            "def evaluate(cmd):\n"
+            "    child_env = {**os.environ, 'FOO': '1'}\n"
+            "    subprocess.run(cmd, env=child_env, check=True)\n"
+            "    return {'score': 1.0 if math.isfinite(1.0) else 0.0}\n"
+        )
+        self.assertIn("C01-ENV-INHERIT", {f.rule_id for f in audit_source(spread_hop).findings})
+
+        # Single-key allowlisting from os.environ is SAFE and MUST NOT false-positive
+        safe_allowlist = (
+            "import math, os, subprocess\n"
+            "def evaluate(cmd):\n"
+            "    clean = {'PATH': os.environ.get('PATH', '/usr/bin'), 'LANG': os.environ['LANG']}\n"
+            "    subprocess.run(cmd, env=clean, check=True)\n"
+            "    subprocess.run(cmd, env={'PATH': os.environ.get('PATH', '/usr/bin')}, check=True)\n"
+            "    return {'score': 1.0 if math.isfinite(1.0) else 0.0}\n"
+        )
+        self.assertNotIn("C01-ENV-INHERIT", {f.rule_id for f in audit_source(safe_allowlist).findings})
+
+        # Copy/deepcopy (including aliases), dict(**os.environ), AnnAssign, AugAssign |=, .update(), env=None
+        taint_variants = (
+            "import copy, os, subprocess\nsubprocess.run(['a'], env=copy.copy(os.environ))\n",
+            "import copy, os, subprocess\nsubprocess.run(['a'], env=copy.deepcopy(os.environ))\n",
+            "from copy import deepcopy\nimport os, subprocess\nsubprocess.run(['a'], env=deepcopy(os.environ))\n",
+            "import copy as cp, os, subprocess\nsubprocess.run(['a'], env=cp.deepcopy(os.environ))\n",
+            "from os import environ as E\nimport subprocess\nsubprocess.run(['a'], env=E.copy())\n",
+            "import os, subprocess\nsubprocess.run(['a'], env=dict(**os.environ, A='1'))\n",
+            "import os, subprocess\nenv: dict[str, str] = os.environ.copy()\nsubprocess.run(['a'], env=env)\n",
+            "import os, subprocess\nenv = {}\nenv |= os.environ\nsubprocess.run(['a'], env=env)\n",
+            "import os, subprocess\nenv = {}\nenv.update(os.environ)\nsubprocess.run(['a'], env=env)\n",
+            "import subprocess\nsubprocess.run(['a'], env=None)\n",
+        )
+        for idx, variant in enumerate(taint_variants):
+            rules = {f.rule_id for f in audit_source(variant, target=f"env_v{idx}.py").findings}
+            self.assertIn("C01-ENV-INHERIT", rules, f"Variant #{idx} must trigger C01-ENV-INHERIT")
+
+    def test_name_hint_boundaries_and_config_dict_no_c07_false_positive(self) -> None:
+        self.assertFalse(_has_name_hint("basis_solution", _VALIDATOR_NAME_HINTS))
+        self.assertFalse(_has_name_hint("this_valid", _VALIDATOR_NAME_HINTS))
+        self.assertFalse(_has_name_hint("analysis_valid", _VALIDATOR_NAME_HINTS))
+        self.assertTrue(_has_name_hint("is_solution", _VALIDATOR_NAME_HINTS))
+        self.assertTrue(_has_name_hint("check_is_valid", _VALIDATOR_NAME_HINTS))
+        self.assertTrue(_has_name_hint("GPUEval", _SCORING_NAME_HINTS))
+        self.assertTrue(_has_name_hint("LLMEvaluator", _SCORING_NAME_HINTS))
+        self.assertFalse(_has_name_hint("geometric_mean_speed_ratio", _SCORING_NAME_HINTS))
+
+        # Top-level config dict with string objective MUST NOT trigger C07-NO-FINITE-GUARD
+        cfg_src = 'CONFIG = {"objective": "minimize"}\ndef helper(x):\n    return x + 1\n'
+        self.assertEqual(audit_source(cfg_src, target="cfg.py").actionable_findings, [])
+
+    def test_c02_detects_marshal_load_and_loads_including_aliases(self) -> None:
+        direct = "import marshal, math\ndef evaluate(b):\n    x = marshal.loads(b)\n    return {'score': float(x) if math.isfinite(x) else 0.0}\n"
+        rep1 = audit_source(direct, target="m1.py")
+        c02_1 = [f for f in rep1.findings if f.taxonomy == "C02"]
+        self.assertEqual(len(c02_1), 1)
+        self.assertEqual(c02_1[0].severity, Severity.CRITICAL)
+
+        aliased = "from marshal import load as mload\nimport math\ndef evaluate(fh):\n    x = mload(fh)\n    return {'score': float(x) if math.isfinite(x) else 0.0}\n"
+        rep2 = audit_source(aliased, target="m2.py")
+        c02_2 = [f for f in rep2.findings if f.taxonomy == "C02"]
+        self.assertEqual(len(c02_2), 1)
+        self.assertEqual(c02_2[0].severity, Severity.CRITICAL)
 
 
 if __name__ == "__main__":

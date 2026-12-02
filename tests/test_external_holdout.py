@@ -28,6 +28,7 @@ from cupel.models import Severity
 REPO_ROOT = Path(__file__).resolve().parent.parent
 MANIFEST_V0 = REPO_ROOT / "corpus" / "manifest-v0.json"
 EXT_HOLDOUT_MANIFEST = REPO_ROOT / "corpus" / "external-holdout-manifest-v0.json"
+EXT_HOLDOUT_MANIFEST_V1 = REPO_ROOT / "corpus" / "external-holdout-manifest-v1.json"
 _HEX40_RE = re.compile(r"\A[0-9a-f]{40}\Z")
 
 
@@ -65,6 +66,43 @@ class TestExternalHoldoutManifestIntegrity(unittest.TestCase):
                 self.assertGreaterEqual(len(c["expected_taxonomies"]), 1)
             else:
                 self.assertEqual(c["expected_taxonomies"], [])
+
+    def test_external_holdout_manifest_v1_has_zero_overlap_with_v0_and_manifest_v0(self) -> None:
+        m0 = json.loads(MANIFEST_V0.read_text(encoding="utf-8"))
+        ext0 = json.loads(EXT_HOLDOUT_MANIFEST.read_text(encoding="utf-8"))
+        ext1 = json.loads(EXT_HOLDOUT_MANIFEST_V1.read_text(encoding="utf-8"))
+
+        self.assertEqual(ext1["split"], "external_realworld_holdout_v1")
+        cases = ext1["cases"]
+        self.assertEqual(len(cases), 20)
+
+        prior_repos = {e["repo"].lower() for e in m0["evaluators"]} | {
+            c["repo"].lower() for c in ext0["cases"]
+        }
+        ext1_repos = {c["repo"].lower() for c in cases}
+        self.assertEqual(
+            prior_repos & ext1_repos,
+            set(),
+            f"External holdout v1 MUST have zero repo overlap with prior manifests: {prior_repos & ext1_repos}",
+        )
+        self.assertGreaterEqual(len(ext1_repos), 6)
+
+        ids = [c["id"] for c in cases]
+        self.assertEqual(len(ids), len(set(ids)))
+        self.assertEqual(sum(1 for c in cases if c["expected"] == "VULN"), 10)
+        self.assertEqual(sum(1 for c in cases if c["expected"] == "SAFE"), 10)
+
+        seen_vuln_tax: set[str] = set()
+        for c in cases:
+            self.assertRegex(c["ref"], _HEX40_RE, f"Case {c['id']} must pin a 40-char commit SHA")
+            self.assertTrue(c["path"].endswith(".py"))
+            self.assertTrue(c["rationale"].strip())
+            if c["expected"] == "VULN":
+                self.assertGreaterEqual(len(c["expected_taxonomies"]), 1)
+                seen_vuln_tax.update(c["expected_taxonomies"])
+            else:
+                self.assertEqual(c["expected_taxonomies"], [])
+        self.assertTrue({"C01", "C02", "C07"}.issubset(seen_vuln_tax))
 
 
 class TestBenchmarkManifestRunnerAndCli(unittest.TestCase):

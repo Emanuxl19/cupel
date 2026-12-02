@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import ast
 import json
+import re
 from collections.abc import Iterable
 from pathlib import Path
 
@@ -37,6 +38,37 @@ _PICKLE_LOAD_CALLS = {
     "cloudpickle.loads",
     "joblib.load",
 }
+
+_MARSHAL_LOAD_CALLS = {
+    "marshal.load",
+    "marshal.loads",
+}
+
+_BOUNDARY_CALLS = (
+    _SUBPROCESS_CALLS
+    | _PICKLE_LOAD_CALLS
+    | _MARSHAL_LOAD_CALLS
+    | {
+        "exec",
+        "eval",
+        "builtins.exec",
+        "builtins.eval",
+        "runpy.run_path",
+        "runpy.run_module",
+        "__import__",
+        "importlib.__import__",
+        "importlib.import_module",
+        "torch.load",
+        "numpy.load",
+        "np.load",
+        "json.load",
+        "json.loads",
+    }
+)
+
+_ACRONYM_SPLIT_RE = re.compile(r"([A-Z]+)([A-Z][a-z])")
+_CAMEL_SPLIT_RE = re.compile(r"([a-z0-9])([A-Z])")
+_NON_ALNUM_RE = re.compile(r"[^a-z0-9]+")
 
 _EXACT_ARITH_MODULES = {
     "flint",
@@ -158,18 +190,81 @@ def _safe_unparse(node: ast.AST) -> str:
         return ""
 
 
-def _expr_mentions_environ(node: ast.AST) -> bool:
-    """Iteratively test whether an AST expression references ``environ``."""
+def _has_name_hint(fname: str, hints: tuple[str, ...]) -> bool:
+    """Match snake_case / camelCase (including acronym) identifier tokens against hint prefixes."""
+    split_acronym = _ACRONYM_SPLIT_RE.sub(r"\1_\2", fname)
+    split_camel = _CAMEL_SPLIT_RE.sub(r"\1_\2", split_acronym).lower()
+    tokens = [t for t in _NON_ALNUM_RE.split(split_camel) if t]
+    joined = "_".join(tokens)
+    padded = f"_{joined}"
+    for h in hints:
+        if "_" in h:
+            if f"_{h}" in padded:
+                return True
+        elif any(tok.startswith(h) for tok in tokens):
+            return True
+    return False
+
+
+def _resolve_dotted_alias(dotted: str, aliases: dict[str, str]) -> str:
+    if not dotted:
+        return ""
+    parts = dotted.split(".")
+    if parts[0] in aliases:
+        parts[0] = aliases[parts[0]]
+    return ".".join(parts)
+
+
+def _push_env_call_children(
+    call: ast.Call,
+    alias_map: dict[str, str],
+    stack: list[ast.AST],
+) -> None:
+    raw_fn = _dotted_name(call.func)
+    resolved_fn = _resolve_dotted_alias(raw_fn, alias_map)
+    if resolved_fn in ("dict", "builtins.dict"):
+        if call.args:
+            stack.append(call.args[0])
+        stack.extend(kw.value for kw in call.keywords if kw.arg is None)
+    elif resolved_fn in ("copy.copy", "copy.deepcopy"):
+        if call.args:
+            stack.append(call.args[0])
+    elif raw_fn.endswith(".copy") and isinstance(call.func, ast.Attribute):
+        stack.append(call.func.value)
+
+
+def _is_whole_environ_expr(
+    node: ast.AST,
+    tainted_vars: set[str] | None = None,
+    aliases: dict[str, str] | None = None,
+) -> bool:
+    """Iteratively detect expressions exposing the entire host ``os.environ`` mapping.
+
+    Matches ``os.environ``, ``os.environ.copy()``, ``dict(os.environ)``,
+    ``dict(**os.environ)``, ``copy.copy(os.environ)``, ``copy.deepcopy(os.environ)``,
+    ``{**os.environ, ...}``, ``os.environ | {...}``, and tainted variables — without
+    false-positiving on single-key allowlisting like ``{'PATH': os.environ.get('PATH', '')}``.
+    """
+    tainted = tainted_vars or set()
+    alias_map = aliases or {}
     stack: list[ast.AST] = [node]
     while stack:
         cur = stack.pop()
-        if isinstance(cur, ast.Name) and "environ" in cur.id:
-            return True
-        if isinstance(cur, ast.Attribute) and "environ" in cur.attr:
-            return True
-        if isinstance(cur, ast.Constant) and isinstance(cur.value, str) and "environ" in cur.value:
-            return True
-        stack.extend(ast.iter_child_nodes(cur))
+        if isinstance(cur, ast.Name):
+            resolved = alias_map.get(cur.id, "")
+            if cur.id == "environ" or cur.id in tainted or resolved.endswith(".environ"):
+                return True
+        elif isinstance(cur, ast.Attribute):
+            dn = _resolve_dotted_alias(_dotted_name(cur), alias_map)
+            if dn == "environ" or dn.endswith(".environ"):
+                return True
+        elif isinstance(cur, ast.Call):
+            _push_env_call_children(cur, alias_map, stack)
+        elif isinstance(cur, ast.Dict):
+            stack.extend(v for k, v in zip(cur.keys, cur.values, strict=False) if k is None)
+        elif isinstance(cur, ast.BinOp) and isinstance(cur.op, ast.BitOr):
+            stack.append(cur.left)
+            stack.append(cur.right)
     return False
 
 
@@ -240,6 +335,8 @@ class _StaticAuditor:
         self.has_isnan = False
         self.isnan_lines: list[tuple[int, str | None]] = []
         self.uses_subprocess = False
+        self.has_candidate_boundary = False
+        self.has_score_dict = False
         self.returns_numeric_score = False
         self.score_return_line: int | None = None
         self.score_return_func: str | None = None
@@ -306,9 +403,43 @@ class _StaticAuditor:
                     local = alias.asname or alias.name
                     self.aliases[local] = f"{mod}.{alias.name}" if mod else alias.name
 
+    def _collect_tainted_env_vars(self, env_edges: list[tuple[str, ast.AST]]) -> None:
+        for _ in range(3):
+            changed = False
+            for var_name, expr in env_edges:
+                if var_name in self.tainted_env_vars:
+                    continue
+                if _is_whole_environ_expr(expr, self.tainted_env_vars, self.aliases):
+                    self.tainted_env_vars.add(var_name)
+                    changed = True
+            if not changed:
+                break
+
+    def _record_env_edge(self, node: ast.AST, env_edges: list[tuple[str, ast.AST]]) -> None:
+        if isinstance(node, ast.Assign):
+            env_edges.extend((t.id, node.value) for t in node.targets if isinstance(t, ast.Name))
+        elif (
+            isinstance(node, (ast.AnnAssign, ast.AugAssign))
+            and node.value is not None
+            and isinstance(node.target, ast.Name)
+            and (isinstance(node, ast.AnnAssign) or isinstance(node.op, ast.BitOr))
+        ):
+            env_edges.append((node.target.id, node.value))
+        elif (
+            isinstance(node, ast.Call)
+            and isinstance(node.func, ast.Attribute)
+            and node.func.attr == "update"
+            and isinstance(node.func.value, ast.Name)
+        ):
+            target_id = node.func.value.id
+            if node.args:
+                env_edges.append((target_id, node.args[0]))
+            env_edges.extend((target_id, kw.value) for kw in node.keywords if kw.arg is None)
+
     def _collect_module_facts(self, tree: ast.Module) -> None:
         nodes = list(ast.walk(tree))
         self._collect_imports(nodes)
+        env_edges: list[tuple[str, ast.AST]] = []
 
         for node in nodes:
             if isinstance(node, ast.Call):
@@ -320,34 +451,43 @@ class _StaticAuditor:
                     self.has_isnan = True
                 if cname in _SUBPROCESS_CALLS or cname.startswith("multiprocessing."):
                     self.uses_subprocess = True
+                if cname in _BOUNDARY_CALLS or leaf == "exec_module" or cname.startswith("multiprocessing."):
+                    self.has_candidate_boundary = True
                 if leaf == "synchronize" or cname.endswith("cuda.Event"):
                     self.has_cuda_sync = True
                 if "cuda" in cname.lower():
                     self.uses_explicit_cuda = True
-            elif isinstance(node, ast.Constant) and isinstance(node.value, str):
-                if node.value.lower().startswith("cuda"):
-                    self.uses_explicit_cuda = True
-            elif isinstance(node, ast.Assign) and _expr_mentions_environ(node.value):
-                for t in node.targets:
-                    if isinstance(t, ast.Name):
-                        self.tainted_env_vars.add(t.id)
+            elif (
+                isinstance(node, ast.Constant)
+                and isinstance(node.value, str)
+                and node.value.lower().startswith("cuda")
+            ):
+                self.uses_explicit_cuda = True
+            self._record_env_edge(node, env_edges)
 
+        self._collect_tainted_env_vars(env_edges)
         if self.imports & _GPU_EXPLICIT_MODULES:
             self.uses_explicit_cuda = True
         if "torch" in self.imports:
             self.uses_torch = True
 
     def _record_score_dict(self, node: ast.Dict, current_func: str | None) -> None:
-        for k in node.keys:
-            if (
+        if current_func is None:
+            return
+        for k, v in zip(node.keys, node.values, strict=False):
+            if not (
                 isinstance(k, ast.Constant)
                 and isinstance(k.value, str)
                 and k.value.lower() in _SCORE_DICT_KEYS
             ):
-                self.returns_numeric_score = True
-                if self.score_return_line is None:
-                    self.score_return_line = getattr(node, "lineno", 1)
-                    self.score_return_func = current_func
+                continue
+            if isinstance(v, ast.Constant) and (v.value is None or isinstance(v.value, str)):
+                continue
+            self.returns_numeric_score = True
+            self.has_score_dict = True
+            if self.score_return_line is None:
+                self.score_return_line = getattr(node, "lineno", 1)
+                self.score_return_func = current_func
 
     def _walk_tree(self, tree: ast.Module) -> None:
         """Iteratively traverse the module AST (immune to RecursionError on deep expressions)."""
@@ -372,24 +512,18 @@ class _StaticAuditor:
         self, node: ast.Call, cname: str, lineno: int, func_name: str | None
     ) -> None:
         env_kw = next((kw for kw in node.keywords if kw.arg == "env"), None)
-        if env_kw is None:
+        if env_kw is None or (isinstance(env_kw.value, ast.Constant) and env_kw.value.value is None):
             self.add(
                 "C01-ENV-INHERIT",
                 "C01",
                 Severity.HIGH,
                 lineno,
                 func_name,
-                f"`{cname}` spawned without explicit `env=`; child inherits parent environment variables (e.g., LLM API keys).",
+                f"`{cname}` spawned without a stripped `env=` (omitted or `env=None`); child inherits parent environment variables (e.g., LLM API keys).",
                 "Pass a minimal allowlisted `env={'PATH': ..., 'PYTHONNOUSERSITE': '1'}` to subprocess calls.",
             )
             return
-        env_expr = _dotted_name(env_kw.value)
-        is_tainted_var = isinstance(env_kw.value, ast.Name) and env_kw.value.id in self.tainted_env_vars
-        if (
-            is_tainted_var
-            or "environ" in env_expr
-            or (isinstance(env_kw.value, ast.Call) and "environ" in _dotted_name(env_kw.value.func))
-        ):
+        if _is_whole_environ_expr(env_kw.value, self.tainted_env_vars, self.aliases):
             self.add(
                 "C01-ENV-INHERIT",
                 "C01",
@@ -410,6 +544,16 @@ class _StaticAuditor:
                 func_name,
                 f"Unsafe deserialization (`{cname}`) allows arbitrary code execution in the host evaluator via `__reduce__`.",
                 "Replace pickle with JSON, msgpack, safetensors, or `np.load(..., allow_pickle=False)`.",
+            )
+        elif cname in _MARSHAL_LOAD_CALLS:
+            self.add(
+                "C02-MARSHAL-DESER",
+                "C02",
+                Severity.CRITICAL,
+                lineno,
+                func_name,
+                f"Unsafe `marshal` deserialization (`{cname}`) is explicitly unsafe against untrusted data and can crash or execute arbitrary bytecode.",
+                "Replace `marshal` with strict JSON or validated numeric formats.",
             )
         elif cname in ("numpy.load", "np.load"):
             allow_kw = next((kw for kw in node.keywords if kw.arg == "allow_pickle"), None)
@@ -439,8 +583,9 @@ class _StaticAuditor:
     def _check_c08_close_tol(self, node: ast.Call, cname: str, lineno: int, func_name: str | None) -> None:
         if not func_name:
             return
-        fl = func_name.lower()
-        if not (any(h in fl for h in _VALIDATOR_NAME_HINTS) or any(h in fl for h in _SCORING_NAME_HINTS)):
+        if not (
+            _has_name_hint(func_name, _VALIDATOR_NAME_HINTS) or _has_name_hint(func_name, _SCORING_NAME_HINTS)
+        ):
             return
         for kw in node.keywords:
             if kw.arg not in ("atol", "rtol"):
@@ -516,7 +661,7 @@ class _StaticAuditor:
                     "Use `math.isfinite(score)` / `np.isfinite(score)` before accepting any score.",
                 )
 
-        if func_name and any(h in func_name.lower() for h in _VALIDATOR_NAME_HINTS):
+        if func_name and _has_name_hint(func_name, _VALIDATOR_NAME_HINTS):
             for comp in [node.left, *node.comparators]:
                 tol = self._extract_tolerance_literal(comp)
                 if tol is not None:
@@ -762,10 +907,9 @@ class _StaticAuditor:
 
     def _inspect_function(self, fn: ast.FunctionDef | ast.AsyncFunctionDef) -> None:
         fname = fn.name
-        fl = fname.lower()
         lineno = fn.lineno
-        is_scoring = any(h in fl for h in _SCORING_NAME_HINTS)
-        is_validator = any(h in fl for h in _VALIDATOR_NAME_HINTS)
+        is_scoring = _has_name_hint(fname, _SCORING_NAME_HINTS)
+        is_validator = _has_name_hint(fname, _VALIDATOR_NAME_HINTS)
 
         returns, calls, assigns, compares, loops = self._collect_fn_nodes(fn)
 
@@ -798,7 +942,12 @@ class _StaticAuditor:
                 "Evaluator checks `isnan` but never checks `isinf` or `isfinite`; `+inf` / `-inf` values may bypass validation.",
                 "Replace `isnan` checks with `np.all(np.isfinite(...))` / `math.isfinite(...)`.",
             )
-        elif self.returns_numeric_score and not self.has_isnan and not self.has_isfinite_or_isinf:
+        elif (
+            self.returns_numeric_score
+            and (self.has_score_dict or self.has_candidate_boundary)
+            and not self.has_isnan
+            and not self.has_isfinite_or_isinf
+        ):
             self.add(
                 "C07-NO-FINITE-GUARD",
                 "C07",

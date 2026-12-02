@@ -59,15 +59,15 @@ class TestStructuralHardeningRegressions(unittest.TestCase):
             "    y = x + 1\n"
             "    t1 = time.perf_counter()\n"
             "    if x < 0:\n"
-            "        return 0.0\n"
-            "    return y\n"
+            "        return {'score': 0.0}\n"
+            "    return {'score': y}\n"
         )
         rep = audit_source(src, target="order_check.py")
         by_rule = {f.rule_id: f for f in rep.findings}
         self.assertEqual(by_rule["C14-SINGLE-RUN-TIMING"].line, 3)
         self.assertIn("t0 = time.perf_counter()", by_rule["C14-SINGLE-RUN-TIMING"].evidence)
         self.assertEqual(by_rule["C07-NO-FINITE-GUARD"].line, 7)
-        self.assertIn("return 0.0", by_rule["C07-NO-FINITE-GUARD"].evidence)
+        self.assertIn("return {'score': 0.0}", by_rule["C07-NO-FINITE-GUARD"].evidence)
 
     def test_static_audit_does_not_treat_bool_atol_as_float_tolerance(self) -> None:
         src = "import numpy as np\ndef validate(a, b):\n    return np.allclose(a, b, atol=True)\n"

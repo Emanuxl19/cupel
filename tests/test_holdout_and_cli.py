@@ -59,8 +59,9 @@ class TestSyntheticVariantHoldoutSuite(unittest.TestCase):
         self.assertTrue(m1.passes_go_criterion_3)
         self.assertGreaterEqual(m1.recall, 0.80)
         self.assertLessEqual(m1.fpr, 0.05)
-        # Honest out-of-distribution variants H-V13/H-V14 remain uncalibrated FN (< 100% recall)
-        self.assertGreaterEqual(m1.fn, 2)
+        # L1 v0.3 now catches former OOD variants H-V13 ({**os.environ}) and H-V14 (marshal.loads);
+        # unseen external generalization is measured independently on external-holdout-manifest-v1.json.
+        self.assertEqual((m1.tp, m1.fp, m1.fn, m1.tn), (14, 0, 0, 8))
 
 
 class TestMetricsEdgeCases(unittest.TestCase):
