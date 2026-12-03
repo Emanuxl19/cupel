@@ -51,7 +51,7 @@ _ALLOWED_SECTION_KEYS: dict[str, frozenset[str]] = {
     "sandbox": frozenset(
         {"mode", "network", "env_allowlist", "filesystem", "timeout_seconds", "memory_mb", "ipc"}
     ),
-    "certification": frozenset({"required", "certifiers", "exact_tolerance", "auto_repair_ulps"}),
+    "certification": frozenset({"required", "certifiers", "exact_tolerance", "auto_repair_ulps", "params"}),
     "budget": frozenset({"max_llm_cost_usd", "max_iterations", "seeds", "track_tokens_by_role"}),
 }
 
@@ -60,6 +60,10 @@ _MAX_TIMEOUT_SECONDS = 3600.0
 _MIN_MEMORY_MB = 16
 _MAX_MEMORY_MB = 1_048_576
 _MAX_EXACT_TOLERANCE = 1e-6
+_MAX_CERT_PARAMS = 16
+_MAX_CERT_PARAM_STR = 64
+_INT64_BOUND = 2**63
+_CERT_PARAM_KEY_RE = re.compile(r"\A[a-z][a-z0-9_]{0,31}\Z")
 
 _ENV_NAME_RE = re.compile(r"\A[A-Za-z_][A-Za-z0-9_]*\Z")
 _SECRET_ENV_RE = re.compile(
@@ -72,6 +76,7 @@ _HIJACK_ENV_RE = re.compile(
 )
 
 _AddIssue = Callable[[str, str, str, str], None]
+CertParamValue = int | float | str
 
 
 @dataclass(frozen=True)
@@ -114,10 +119,12 @@ class ProblemSpec:
     certifiers: tuple[str, ...] = ()
     auto_repair_ulps: int = 0
     adapters: tuple[tuple[str, str], ...] = ()
+    certification_params: tuple[tuple[str, CertParamValue], ...] = ()
 
     def to_dict(self) -> dict[str, Any]:
         payload = asdict(self)
         payload["adapters"] = dict(self.adapters)
+        payload["certification_params"] = dict(self.certification_params)
         return payload
 
 
@@ -441,13 +448,48 @@ def _validate_sandbox(
     return sb_mode, env_allowlist, timeout_val, mem_val, ipc, filesystem
 
 
+def _is_valid_cert_param_value(val: Any) -> bool:
+    if is_strict_int(val):
+        return -_INT64_BOUND <= val < _INT64_BOUND
+    if isinstance(val, float):
+        return is_strict_finite_number(val)
+    return isinstance(val, str) and len(val) <= _MAX_CERT_PARAM_STR and _is_clean_token(val)
+
+
+def _validate_cert_params(raw: Any, add: _AddIssue) -> tuple[tuple[str, CertParamValue], ...]:
+    """Validate ``[certification] params``: host-only problem parameters (never from the candidate)."""
+    if not isinstance(raw, dict) or len(raw) > _MAX_CERT_PARAMS or not all(isinstance(k, str) for k in raw):
+        add(
+            "SPEC-CERT-PARAMS",
+            "certification.params",
+            "HIGH",
+            f"certification.params must be a table of at most {_MAX_CERT_PARAMS} string keys.",
+        )
+        return ()
+    pairs: list[tuple[str, CertParamValue]] = []
+    for key, val in raw.items():  # validate before sorting: never compare unbounded keys
+        if len(key) > 32 or not _CERT_PARAM_KEY_RE.match(key) or not _is_valid_cert_param_value(val):
+            shown = repr(key) if len(key) <= 40 else f"{key[:32]!r}... ({len(key)} chars)"
+            add(
+                "SPEC-CERT-PARAMS",
+                "certification.params",
+                "HIGH",
+                f"certification.params entry {shown} must match [a-z][a-z0-9_]{{0,31}} and hold an int64, "
+                f"a finite float or a clean string of at most {_MAX_CERT_PARAM_STR} chars, got {type(val).__name__}.",
+            )
+            continue
+        pairs.append((key, val))
+    return tuple(sorted(pairs, key=lambda kv: kv[0]))
+
+
 def _validate_certification(
     data: dict[str, Any], domain: str, add: _AddIssue
-) -> tuple[bool, float, tuple[str, ...], int]:
+) -> tuple[bool, float, tuple[str, ...], int, tuple[tuple[str, CertParamValue], ...]]:
     cert_required = False
     exact_tol = 0.0
     certifiers_tuple: tuple[str, ...] = ()
     auto_repair_ulps = 0
+    cert_params: tuple[tuple[str, CertParamValue], ...] = ()
 
     if "certification" in data:
         cert = data["certification"]
@@ -516,6 +558,9 @@ def _validate_certification(
                 else:
                     auto_repair_ulps = ulps
 
+            if "params" in cert:
+                cert_params = _validate_cert_params(cert["params"], add)
+
     domain_low = domain.lower()
     if (domain_low == "geometry" or domain_low.startswith("geometry.")) and not cert_required:
         add(
@@ -525,7 +570,7 @@ def _validate_certification(
             f"Domain {domain!r} requires [certification] with required = true (C08).",
         )
 
-    return cert_required, exact_tol, certifiers_tuple, auto_repair_ulps
+    return cert_required, exact_tol, certifiers_tuple, auto_repair_ulps, cert_params
 
 
 def _validate_budget(
@@ -663,7 +708,9 @@ def validate_spec_dict(
     language, entrypoint, seed_file, output_schema = _validate_candidate(tables["candidate"], add)
     objective, primary_metric, host_module = _validate_evaluator(tables["evaluator"], add)
     sb_mode, env_allowlist, timeout_val, mem_val, ipc, filesystem = _validate_sandbox(tables["sandbox"], add)
-    cert_required, exact_tol, certifiers_tuple, auto_repair_ulps = _validate_certification(data, domain, add)
+    cert_required, exact_tol, certifiers_tuple, auto_repair_ulps, cert_params = _validate_certification(
+        data, domain, add
+    )
     max_cost, max_iter, seeds_tuple = _validate_budget(data, add)
     adapter_pairs = _validate_adapters(data, add)
 
@@ -698,6 +745,7 @@ def validate_spec_dict(
         certifiers=certifiers_tuple,
         auto_repair_ulps=auto_repair_ulps,
         adapters=adapter_pairs,
+        certification_params=cert_params,
     )
     return SpecValidationReport(valid=True, path=source_path, spec=spec, issues=())
 

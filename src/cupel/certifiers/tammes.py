@@ -2,11 +2,18 @@
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from fractions import Fraction
 from typing import Any
 
+from cupel.certifiers.artifacts import (
+    GEOMETRIC_MAX_ITEMS,
+    CertificationContext,
+    extract_3d_points,
+    no_params_error,
+    require_no_params,
+)
 from cupel.certifiers.interval import (
     CertificationResult,
     NumericLike,
@@ -153,6 +160,11 @@ class TammesSphereBackend:
     requires_zero_tolerance: bool = False
     supports_repair: bool = False
     min_items: int = 2
+    max_items: int = GEOMETRIC_MAX_ITEMS
+    objectives: tuple[str, ...] = ("maximize", "minimize")
+
+    def validate_params(self, params: Mapping[str, Any]) -> str | None:
+        return no_params_error(self.backend_id, params)
 
     def certify(self, target_id: str, payload: Any, **options: Any) -> CertificationResult:
         if not isinstance(payload, dict) or "points" not in payload:
@@ -163,3 +175,8 @@ class TammesSphereBackend:
             points,
             norm_tolerance=options.get("norm_tolerance", Fraction(1, 10**12)),
         )
+
+    def certify_artifact(self, target_id: str, output: Any, ctx: CertificationContext) -> CertificationResult:
+        require_no_params(self.backend_id, ctx.params)
+        points = extract_3d_points(output, expected_items=ctx.expected_items, max_items=self.max_items)
+        return certify_tammes_sphere(target_id, points, norm_tolerance=ctx.norm_tolerance)

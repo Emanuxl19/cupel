@@ -328,8 +328,9 @@ class TestCupelArchitecture(unittest.TestCase):
         for mod_path in cert_modules:
             external, internal = _parse_imports(mod_path)
             top_internal = _top_internal_deps(internal)
+            # ``_primitives`` is allowed: it is itself pinned to zero internal/IO deps above (SPEC-019).
             self.assertTrue(
-                top_internal <= {"models", "_notebook", "protocols", "certifiers"},
+                top_internal <= {"models", "_notebook", "protocols", "certifiers", "_primitives"},
                 f"{mod_path.name} has disallowed internal deps: {top_internal}",
             )
             self.assertEqual(external & FORBIDDEN_STATIC_IMPORTS, set())

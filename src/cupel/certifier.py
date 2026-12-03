@@ -1,16 +1,21 @@
 """Backward-compatible public facade for Layer 3 (L3) exact certificate backends.
 
 The modular implementation lives in ``cupel.certifiers`` (``interval``,
-``circle_packing``, ``squares``, ``tammes``, and ``notebook_audit``).
+``circle_packing``, ``squares``, ``tammes``, ``cap_set``, ``matmul_tensor``, ``artifacts``,
+and ``notebook_audit``).
 """
 
 from __future__ import annotations
 
 from cupel.certifiers import (
     BUILTIN_CERTIFICATE_BACKENDS,
+    CandidateArtifactError,
+    CapSetBackend,
+    CertificationContext,
     CertificationResult,
     CirclePackingBackend,
     Interval,
+    MatmulTensorBackend,
     NumericLike,
     RepairReport,
     SquarePackingBackend,
@@ -19,7 +24,9 @@ from cupel.certifiers import (
     audit_tao_directory,
     audit_tao_notebook,
     audit_tao_path,
+    certify_cap_set,
     certify_circle_packing,
+    certify_matmul_tensor,
     certify_squares_in_square,
     certify_tammes_sphere,
     fraction_to_float_hi,
@@ -37,9 +44,13 @@ from cupel.certifiers.notebook_audit import (
 
 __all__ = [
     "BUILTIN_CERTIFICATE_BACKENDS",
+    "CandidateArtifactError",
+    "CapSetBackend",
+    "CertificationContext",
     "CertificationResult",
     "CirclePackingBackend",
     "Interval",
+    "MatmulTensorBackend",
     "NumericLike",
     "RepairReport",
     "SquarePackingBackend",
@@ -53,7 +64,9 @@ __all__ = [
     "audit_tao_directory",
     "audit_tao_notebook",
     "audit_tao_path",
+    "certify_cap_set",
     "certify_circle_packing",
+    "certify_matmul_tensor",
     "certify_squares_in_square",
     "certify_tammes_sphere",
     "fraction_to_float_hi",

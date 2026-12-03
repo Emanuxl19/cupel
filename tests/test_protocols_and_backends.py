@@ -30,7 +30,16 @@ from cupel.protocols import (
 class TestProtocolsAndCertificateBackends(unittest.TestCase):
     def test_builtin_registry_is_immutable_and_aligned_with_pipeline(self) -> None:
         ids = list_certificate_backends()
-        self.assertEqual(ids, ("interval_packing_v1", "interval_squares_v1", "interval_tammes_v1"))
+        self.assertEqual(
+            ids,
+            (
+                "exact_cap_set_v1",
+                "exact_matmul_tensor_v1",
+                "interval_packing_v1",
+                "interval_squares_v1",
+                "interval_tammes_v1",
+            ),
+        )
         self.assertEqual(pipeline.SUPPORTED_CERTIFIERS, frozenset(ids))
         self.assertIsNone(get_certificate_backend("nonexistent_certifier_v99"))
         with self.assertRaises(TypeError):

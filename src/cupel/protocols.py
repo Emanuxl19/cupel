@@ -2,6 +2,7 @@
 
 Defines structural typing interfaces (``typing.Protocol``) for:
 - ``CertificateBackend``: domain-specific exact/interval mathematical verifiers (L3)
+- ``ArtifactCertificateBackend``: registry-dispatchable L3 backend (objectives, params, raw artifacts)
 - ``IsolationBackend``: execution containment backends (L2: subprocess, container, ...)
 - ``EvaluatorAdapter``: drop-in engine adapters (OpenEvolve, ShinkaEvolve, ...)
 - ``FindingRule``: static audit rules (L1)
@@ -9,7 +10,7 @@ Defines structural typing interfaces (``typing.Protocol``) for:
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import Any, Protocol, runtime_checkable
 
@@ -35,6 +36,31 @@ class CertificateBackend(Protocol):
 
     def certify(self, target_id: str, payload: Any, **options: Any) -> Any:
         """Certify ``payload`` and return a structured ``CertificationResult``."""
+        ...
+
+
+@runtime_checkable
+class ArtifactCertificateBackend(CertificateBackend, Protocol):
+    """L3 backend the pipeline can dispatch through the registry (SPEC-019).
+
+    ``objectives`` lists the ``evaluator.objective`` values the backend's score is meaningful for;
+    ``validate_params`` checks the host contract's ``certification.params`` (``None`` = valid);
+    ``certify_artifact`` validates the raw candidate output itself and raises
+    ``CandidateArtifactError`` (a ``ValueError``) whose message is the rejection reason.
+    """
+
+    @property
+    def objectives(self) -> tuple[str, ...]: ...
+
+    @property
+    def max_items(self) -> int: ...
+
+    def validate_params(self, params: Mapping[str, Any]) -> str | None:
+        """Return ``None`` if ``params`` are valid for this backend, else an error message."""
+        ...
+
+    def certify_artifact(self, target_id: str, output: Any, ctx: Any) -> Any:
+        """Validate raw candidate ``output`` and certify it under the host context ``ctx``."""
         ...
 
 
@@ -81,6 +107,7 @@ class FindingRule(Protocol):
 
 
 __all__ = [
+    "ArtifactCertificateBackend",
     "CertificateBackend",
     "EvaluatorAdapter",
     "FindingRule",

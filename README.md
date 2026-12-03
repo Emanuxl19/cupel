@@ -8,7 +8,7 @@
 
 > **Thesis:** *Program-discovery systems are only as trustworthy as their evaluators. CUPEL makes evaluator trust measurable and enforceable.*
 >
-> **Status (`v0.3.0.dev0` — advanced research prototype):** Ships **Layer 1** (heuristic AST & taint static auditor for Python evaluators), **Layer 2** (JSON-only runner with explicit `subprocess` and OS-level `container` Docker/Podman isolation backends + dynamic exploit PoCs), **Layer 3** (domain-specific exact rational & interval-arithmetic geometric certificate backends with ULP-bounded monotonic repair), **optional Layer 4** (budget-capped LLM adversarial red-teaming verified deterministically in L2), declarative **`problem.toml`** validation, and an end-to-end pipeline (**`cupel-guard evaluate`** + drop-in **`make_openevolve_evaluator`**) — **100% pure Python 3.11+ stdlib in the core (zero external Python runtime dependencies)**.
+> **Status (`v0.3.0.dev0` — advanced research prototype):** Ships **Layer 1** (heuristic AST & taint static auditor for Python evaluators), **Layer 2** (JSON-only runner with explicit `subprocess` and OS-level `container` Docker/Podman isolation backends + dynamic exploit PoCs), **Layer 3** (domain-specific exact certificate backends: rational & interval-arithmetic geometry with ULP-bounded monotonic repair, plus exact combinatorial cap sets and matrix-multiplication tensor decompositions), **optional Layer 4** (budget-capped LLM adversarial red-teaming verified deterministically in L2), declarative **`problem.toml`** validation, and an end-to-end pipeline (**`cupel-guard evaluate`** + drop-in **`make_openevolve_evaluator`**) — **100% pure Python 3.11+ stdlib in the core (zero external Python runtime dependencies)**.
 
 ---
 
@@ -44,7 +44,7 @@ Executed via `cupel-guard scan-corpus` and [`.github/workflows/l2-linux.yml`](.g
   - **Floating-point constraint slack (`C08`):** `OE-01` accepted strictly overlapping circles inflated by `+4e-7`; `OE-06` (`erdos_min_overlap`) accepted `integral = 0.9991 < 1.0`.
 
 ### 2. Domain-Specific Exact Geometric Certification on Tao/DeepMind Notebooks (Layer 3)
-Executed via `cupel-guard certify` in ~1.5 s on CPU (pure stdlib `fractions` + outward-rounded IEEE-754 bounds via `math.nextafter`, zero execution of notebook code). Note: L3 currently provides specialized exact backends for **Circle Packing**, **Square Packing**, and **Tammes Sphere** constructions — not universal program equivalence certification:
+Executed via `cupel-guard certify` in ~1.5 s on CPU (pure stdlib `fractions` + outward-rounded IEEE-754 bounds via `math.nextafter`, zero execution of notebook code). Note: L3 provides specialized exact backends for **Circle Packing**, **Square Packing** and **Tammes Sphere** constructions, plus **cap sets** in `F_3^n` (`exact_cap_set_v1`) and **matrix-multiplication tensor decompositions** over Q (`exact_matmul_tensor_v1`, e.g. Strassen) — not universal program equivalence certification:
 - **12 published constructions audited** → **9 certified valid**, **3 invalidated**, **2 certified monotonic repairs**:
   - `TA-01:circles_26`: **INVALID** (10 exact overlap/boundary violations) → **REPAIRED** (`0` violations, `delta = -1.750e-16`)
   - `TA-01:circles_32`: **INVALID** (16 exact violations) → **REPAIRED** (`0` violations, `delta = -3.017e-16`)
@@ -148,6 +148,11 @@ PYTHONPATH=src python -m cupel.cli validate-spec docs/problem-spec-v0.toml
 PYTHONPATH=src python -m cupel.cli evaluate path/to/candidate.py \
   --spec docs/problem-spec-v0.toml --sandbox-mode container --expected-items 26 --format json
 
+# 4b. Exact combinatorial certifiers take their problem dimensions from the contract, never the candidate:
+#     [certification]
+#     certifiers = ["exact_matmul_tensor_v1"]   # evaluator.objective = "minimize" (score = rank)
+#     params = { n = 2, m = 2, p = 2 }          # exact_cap_set_v1 uses params = { dimension = 8 }, maximize
+
 # 5. Execute an untrusted candidate in an OS-level OCI container sandbox (Docker/Podman, fail-closed)
 PYTHONPATH=src python -m cupel.cli run-isolated path/to/candidate.py \
   --sandbox-mode container --memory-mb 256 --pids-limit 64 --format json
@@ -177,6 +182,8 @@ from cupel import hardened_evaluator
 from cupel.adapters import make_shinkaevolve_evaluator
 
 # OpenEvolve (returns finite JSON-safe {"combined_score": ..., "sum_radii": ..., "certified": 0.0|1.0})
+# combined_score is higher-is-better: the raw score for "maximize", 1/(1+s) for "minimize" (e.g. matmul rank);
+# the raw score stays under the primary metric name. Rejections score 0.0.
 evaluate = hardened_evaluator(
     "docs/problem-spec-v0.toml",
     engine="openevolve",
@@ -203,11 +210,11 @@ Enforced automatically on every push by AST fitness tests in [`tests/test_archit
 
 - **Zero external Python runtime dependencies:** `src/cupel` imports exclusively Python 3.11+ stdlib (driving optional Docker/Podman binaries via `subprocess` for `container` mode).
 - **Strict trust boundaries:**
-  - `cupel.models`, `cupel._primitives`, `cupel._notebook`, `cupel.protocols`: pure zero-I/O modules (no `os`, `subprocess`, network, or `exec`/`eval`); `cupel.protocols` defines `@runtime_checkable` plugin contracts (`CertificateBackend`, `IsolationBackend`, `EvaluatorAdapter`, `FindingRule`).
-  - `cupel.static_audit` (L1), `cupel.certifier` / `cupel.certifiers` (`interval`, `circle_packing`, `squares`, `tammes`, `notebook_audit`, plus immutable `BUILTIN_CERTIFICATE_BACKENDS` registry), `cupel.spec_loader`, `cupel.metrics`: treat all target `.py`/`.ipynb`/`.toml` files as **untrusted text** — never execute candidate code or import `subprocess`/`pickle`/`importlib`/network modules.
+  - `cupel.models`, `cupel._primitives`, `cupel._notebook`, `cupel.protocols`: pure zero-I/O modules (no `os`, `subprocess`, network, or `exec`/`eval`); `cupel.protocols` defines `@runtime_checkable` plugin contracts (`CertificateBackend`, `ArtifactCertificateBackend`, `IsolationBackend`, `EvaluatorAdapter`, `FindingRule`).
+  - `cupel.static_audit` (L1), `cupel.certifier` / `cupel.certifiers` (`interval`, `circle_packing`, `squares`, `tammes`, `cap_set`, `matmul_tensor`, `artifacts`, `notebook_audit`, plus the immutable `BUILTIN_CERTIFICATE_BACKENDS` registry the pipeline dispatches through), `cupel.spec_loader`, `cupel.metrics`: treat all target `.py`/`.ipynb`/`.toml` files as **untrusted text** — never execute candidate code or import `subprocess`/`pickle`/`importlib`/network modules.
   - `cupel._safe_io`: unified TOCTOU-hardened bounded reader (`O_NOFOLLOW | O_NONBLOCK | O_BINARY`, `ELOOP`, `fstat` + `S_ISREG`) shared by `runner`, `spec_loader`, `dynamic_audit`, and `redteam`.
   - `cupel.sandbox` & `cupel.runner` (L2): dual isolation backend (`subprocess` for process isolation only; `container` for OS-level OCI containment with `--network=none`, `--read-only`, `--cap-drop=ALL`, `--memory`, `--pids-limit`, non-root `65534:65534`), bounded $O(1)$-RAM stream draining, JSON-only IPC (no `pickle`), and fail-closed `os._exit(0)` / `OverflowError` / `RecursionError` handling.
-  - `cupel.pipeline` & `cupel.adapters`: composes `spec_loader → runner → host-side recomputation (C06) → L3 geometric certifier (C08)` with exact ULP repair budgets, no silent sandbox downgrade, and eager TOCTOU-immune adapters for OpenEvolve (`OpenEvolveAdapter`) and ShinkaEvolve (`ShinkaEvolveAdapter` / `make_shinkaevolve_evaluator`).
+  - `cupel.pipeline` & `cupel.adapters`: composes `spec_loader → runner → host-side recomputation (C06) → registry-dispatched L3 certifier (C08)` with exact ULP repair budgets, no silent sandbox downgrade, and eager TOCTOU-immune adapters for OpenEvolve (`OpenEvolveAdapter`) and ShinkaEvolve (`ShinkaEvolveAdapter` / `make_shinkaevolve_evaluator`).
   - `cupel.overhead`: reproducible wall-clock latency benchmark (`cupel-guard bench-overhead`) comparing baseline in-process execution against `subprocess` and `container` isolation modes.
   - `cupel.redteam` (L4, strictly opt-in): zero-dependency stdlib OpenAI-compatible client (`https://` or loopback `http://`, redirects & link-local/unspecified IPs blocked, API keys scrubbed & never persisted or exposed to L2) + fail-closed `BudgetLedger` + deterministic L2 verification (`probe_custom_candidate`).
 - **Structural quality gates:** `ruff` (`C901 <= 18`, `PERF`, `PIE`, `BLE`), `mypy`, `unittest`, AST barriers (function size `<= 125 LOC`, nesting `<= 4`, zero nested `ast.walk` loops, zero unbounded direct recursion, zero duplicate shared constants, mandatory `allow_nan=False` in CLI JSON outputs), line/branch coverage ratchets (`>= 90.0% / >= 81.0%`), and live Linux Docker escape-resistance CI enforced via [`scripts/quality-gate.ps1`](scripts/quality-gate.ps1) and [`.github/workflows/ci.yml`](.github/workflows/ci.yml).

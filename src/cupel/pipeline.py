@@ -22,17 +22,16 @@ from typing import Any
 from cupel._primitives import is_strict_finite_number, is_strict_int
 from cupel.certifier import (
     BUILTIN_CERTIFICATE_BACKENDS,
+    CandidateArtifactError,
+    CertificationContext,
     CertificationResult,
-    certify_circle_packing,
-    certify_squares_in_square,
-    certify_tammes_sphere,
     get_certificate_backend,
 )
 from cupel.runner import run_candidate_isolated, validate_container_options
 from cupel.spec_loader import ProblemSpec, load_and_validate_spec
 
 SUPPORTED_CERTIFIERS = frozenset(BUILTIN_CERTIFICATE_BACKENDS)
-_MAX_CERT_ITEMS = 500
+_HOST_SCORER_MAX_ITEMS = 500
 _MIN_OUTPUT_BYTES = 16
 _MAX_OUTPUT_BYTES_CAP = 16 * 1024 * 1024
 _MAX_REPORTED_VIOLATIONS = 256
@@ -56,13 +55,29 @@ class EvaluationResult:
     duration_seconds: float
     spec_issues: tuple[dict[str, Any], ...] = ()
     violations: tuple[dict[str, Any], ...] = ()
+    objective: str = "maximize"
+
+    def engine_fitness(self) -> float:
+        """Higher-is-better fitness for engines that maximize ``combined_score`` (rejection = 0.0).
+
+        ``maximize`` keeps the raw score. ``minimize`` (e.g. matmul rank) is mapped by a strictly decreasing,
+        always-positive projection (``1/(1+s)`` for ``s >= 0``, ``1-s`` below), so a better certified score
+        always outranks a worse one and every certified candidate outranks a rejection. The raw score stays in
+        ``score`` and in the primary metric.
+        """
+        if not (self.ok and is_strict_finite_number(self.score)):
+            return 0.0
+        score = float(self.score)
+        if self.objective != "minimize":
+            return score
+        return 1.0 / (1.0 + score) if score >= 0.0 else 1.0 - score
 
     def to_openevolve_metrics(self) -> dict[str, float]:
         """Return OpenEvolve / ShinkaEvolve-compatible finite float metrics."""
         safe_score = self.score if (self.ok and math.isfinite(self.score)) else 0.0
         metric_name = self.primary_metric or "primary_metric"
         out: dict[str, float] = {
-            "combined_score": safe_score,
+            "combined_score": self.engine_fitness(),
             "certified": 1.0 if (self.ok and self.certified_valid) else 0.0,
         }
         if metric_name not in out:
@@ -220,6 +235,17 @@ def check_runner_spec_policy(
 
 def _validate_certifiers_policy(spec: ProblemSpec) -> tuple[str | None, str | None]:
     if not spec.certification_required:
+        if spec.certifiers:
+            return (
+                None,
+                "unsupported_spec_policy: certification.certifiers must be empty when "
+                "certification.required = false (a listed certifier would never run)",
+            )
+        if spec.certification_params:
+            return (
+                None,
+                "invalid_spec_params: certification.params requires certification.required = true and a certifier",
+            )
         return None, None
     if not spec.certifiers:
         return None, "unsupported_certifier: certification is required but certifiers list is empty"
@@ -233,11 +259,21 @@ def _validate_certifiers_policy(spec: ProblemSpec) -> tuple[str | None, str | No
         )
     chosen = spec.certifiers[0]
     backend = get_certificate_backend(chosen)
-    if backend is not None and backend.requires_zero_tolerance and spec.exact_tolerance > 0.0:
+    assert backend is not None
+    if backend.requires_zero_tolerance and spec.exact_tolerance > 0.0:
         return (
             None,
             f"unsupported_spec_policy: exact certifier {chosen!r} requires certification.exact_tolerance == 0.0, got {spec.exact_tolerance:g}",
         )
+    if spec.objective not in backend.objectives:
+        return (
+            None,
+            f"unsupported_spec_policy: certifier {chosen!r} supports evaluator.objective "
+            f"{list(backend.objectives)!r}, got {spec.objective!r}",
+        )
+    params_err = backend.validate_params(dict(spec.certification_params))
+    if params_err is not None:
+        return None, f"invalid_spec_params: {params_err}"
     return chosen, None
 
 
@@ -263,12 +299,13 @@ def _validate_common_options(
         )
     backend = get_certificate_backend(certifier_name) if certifier_name is not None else None
     min_items = backend.min_items if backend is not None else 1
+    max_items = backend.max_items if backend is not None else _HOST_SCORER_MAX_ITEMS
     if expected_items is not None and (
-        not is_strict_int(expected_items) or not (min_items <= expected_items <= _MAX_CERT_ITEMS)
+        not is_strict_int(expected_items) or not (min_items <= expected_items <= max_items)
     ):
         return (
             None,
-            f"invalid_input: expected_items must be an int in [{min_items}, {_MAX_CERT_ITEMS}]",
+            f"invalid_input: expected_items must be an int in [{min_items}, {max_items}]",
         )
     if host_scorer is not None and not callable(host_scorer):
         return None, "invalid_input: host_scorer must be callable when provided"
@@ -378,85 +415,6 @@ def _cap_violations(cert_res: CertificationResult) -> tuple[dict[str, Any], ...]
     return tuple(kept)
 
 
-def _extract_2d_and_scalar(
-    output: Any,
-    scalar_key: str,
-    *,
-    expected_items: int | None,
-) -> tuple[list[list[int | float]], list[int | float], str | None]:
-    if not isinstance(output, dict):
-        return [], [], "invalid_candidate_artifact: candidate output must be a JSON object"
-    centers_raw = output.get("centers")
-    scalars_raw = output.get(scalar_key)
-    if not isinstance(centers_raw, list) or not isinstance(scalars_raw, list):
-        return (
-            [],
-            [],
-            f"invalid_candidate_artifact: 'centers' and {scalar_key!r} must be JSON arrays",
-        )
-    if len(centers_raw) != len(scalars_raw):
-        return (
-            [],
-            [],
-            f"invalid_candidate_artifact: mismatched lengths ({len(centers_raw)} centers vs {len(scalars_raw)} {scalar_key})",
-        )
-    n = len(centers_raw)
-    if n < 1:
-        return [], [], "invalid_candidate_artifact: artifact must contain at least 1 item"
-    if n > _MAX_CERT_ITEMS:
-        return [], [], f"artifact_too_large: item count {n} exceeds safety cap {_MAX_CERT_ITEMS}"
-    if expected_items is not None and n != expected_items:
-        return [], [], f"cardinality_mismatch: expected {expected_items} items, got {n}"
-
-    clean_centers: list[list[int | float]] = []
-    clean_scalars: list[int | float] = []
-    for i, (pt, sc) in enumerate(zip(centers_raw, scalars_raw, strict=True)):
-        if not isinstance(pt, list) or len(pt) != 2:
-            return [], [], f"invalid_candidate_artifact: centers[{i}] must be a 2-element list"
-        if not (is_strict_finite_number(pt[0]) and is_strict_finite_number(pt[1])):
-            return (
-                [],
-                [],
-                f"invalid_candidate_artifact: centers[{i}] contains non-finite or non-numeric coordinate",
-            )
-        if not is_strict_finite_number(sc):
-            return [], [], f"invalid_candidate_artifact: {scalar_key}[{i}] must be a finite number"
-        clean_centers.append([pt[0], pt[1]])
-        clean_scalars.append(sc)
-    return clean_centers, clean_scalars, None
-
-
-def _extract_3d_points(
-    output: Any,
-    *,
-    expected_items: int | None,
-) -> tuple[list[list[int | float]], str | None]:
-    if not isinstance(output, dict):
-        return [], "invalid_candidate_artifact: candidate output must be a JSON object"
-    points_raw = output.get("points")
-    if not isinstance(points_raw, list):
-        return [], "invalid_candidate_artifact: 'points' must be a JSON array"
-    n = len(points_raw)
-    if n < 2:
-        return [], "invalid_candidate_artifact: Tammes certification requires at least 2 points"
-    if n > _MAX_CERT_ITEMS:
-        return [], f"artifact_too_large: point count {n} exceeds safety cap {_MAX_CERT_ITEMS}"
-    if expected_items is not None and n != expected_items:
-        return [], f"cardinality_mismatch: expected {expected_items} points, got {n}"
-
-    clean_pts: list[list[int | float]] = []
-    for i, pt in enumerate(points_raw):
-        if not isinstance(pt, list) or len(pt) != 3:
-            return [], f"invalid_candidate_artifact: points[{i}] must be a 3-element list"
-        if not all(is_strict_finite_number(coord) for coord in pt):
-            return (
-                [],
-                f"invalid_candidate_artifact: points[{i}] contains non-finite or non-numeric coordinate",
-            )
-        clean_pts.append([pt[0], pt[1], pt[2]])
-    return clean_pts, None
-
-
 def _run_host_scorer(
     spec: ProblemSpec,
     cand_str: str,
@@ -496,6 +454,7 @@ def _run_host_scorer(
         repaired=False,
         rejection_reason=None,
         duration_seconds=duration_seconds,
+        objective=spec.objective,
     )
 
 
@@ -505,52 +464,24 @@ def _dispatch_l3_certifier(
     *,
     can_repair: bool,
 ) -> tuple[CertificationResult | None, str | None]:
+    """Registry lookup -> ``backend.certify_artifact`` under a host-only ``CertificationContext``."""
     spec = cfg.spec
+    backend = get_certificate_backend(cfg.certifier_name) if cfg.certifier_name is not None else None
+    if backend is None:
+        return None, f"unsupported_certifier: {cfg.certifier_name!r} is not registered in CUPEL pipeline"
     try:
-        if cfg.certifier_name == "interval_packing_v1":
-            centers, radii, art_err = _extract_2d_and_scalar(
-                output, "radii", expected_items=cfg.expected_items
-            )
-            if art_err is not None:
-                return None, art_err
-            return (
-                certify_circle_packing(
-                    spec.problem_id,
-                    centers,
-                    radii,
-                    width=cfg.cw,
-                    height=cfg.ch,
-                    repair=can_repair,
-                ),
-                None,
-            )
-        if cfg.certifier_name == "interval_squares_v1":
-            centers, sides, art_err = _extract_2d_and_scalar(
-                output, "sides", expected_items=cfg.expected_items
-            )
-            if art_err is not None:
-                return None, art_err
-            return (
-                certify_squares_in_square(
-                    spec.problem_id,
-                    centers,
-                    sides,
-                    container_side=cfg.cs,
-                ),
-                None,
-            )
-        assert cfg.certifier_name == "interval_tammes_v1"
-        points, art_err = _extract_3d_points(output, expected_items=cfg.expected_items)
-        if art_err is not None:
-            return None, art_err
-        return (
-            certify_tammes_sphere(
-                spec.problem_id,
-                points,
-                norm_tolerance=Fraction(str(spec.exact_tolerance)),
-            ),
-            None,
+        ctx = CertificationContext(
+            expected_items=cfg.expected_items,
+            params=dict(spec.certification_params),
+            width=cfg.cw,
+            height=cfg.ch,
+            side=cfg.cs,
+            norm_tolerance=Fraction(str(spec.exact_tolerance)),
+            repair=can_repair,
         )
+        return backend.certify_artifact(spec.problem_id, output, ctx), None
+    except CandidateArtifactError as exc:
+        return None, str(exc)
     except (OverflowError, ValueError, ArithmeticError) as exc:
         return None, f"certifier_error: {exc}"
 
@@ -590,6 +521,7 @@ def _finalize_cert_result(
             repaired=False,
             rejection_reason=None,
             duration_seconds=duration_seconds,
+            objective=spec.objective,
         )
 
     if can_repair and cert_res.repair is not None and cert_res.repair.repaired_valid:
@@ -620,6 +552,7 @@ def _finalize_cert_result(
                 repaired=True,
                 rejection_reason=None,
                 duration_seconds=duration_seconds,
+                objective=spec.objective,
                 violations=violations_dicts,
             )
 

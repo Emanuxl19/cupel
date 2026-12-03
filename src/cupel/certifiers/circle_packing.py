@@ -2,11 +2,18 @@
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from fractions import Fraction
 from typing import Any
 
+from cupel.certifiers.artifacts import (
+    GEOMETRIC_MAX_ITEMS,
+    CertificationContext,
+    extract_2d_and_scalar,
+    no_params_error,
+    require_no_params,
+)
 from cupel.certifiers.interval import (
     CertificationResult,
     NumericLike,
@@ -219,6 +226,11 @@ class CirclePackingBackend:
     requires_zero_tolerance: bool = True
     supports_repair: bool = True
     min_items: int = 1
+    max_items: int = GEOMETRIC_MAX_ITEMS
+    objectives: tuple[str, ...] = ("maximize", "minimize")
+
+    def validate_params(self, params: Mapping[str, Any]) -> str | None:
+        return no_params_error(self.backend_id, params)
 
     def certify(self, target_id: str, payload: Any, **options: Any) -> CertificationResult:
         if not isinstance(payload, dict) or "centers" not in payload or "radii" not in payload:
@@ -235,4 +247,13 @@ class CirclePackingBackend:
             width=options.get("width", Fraction(1)),
             height=options.get("height", Fraction(1)),
             repair=repair,
+        )
+
+    def certify_artifact(self, target_id: str, output: Any, ctx: CertificationContext) -> CertificationResult:
+        require_no_params(self.backend_id, ctx.params)
+        centers, radii = extract_2d_and_scalar(
+            output, "radii", expected_items=ctx.expected_items, max_items=self.max_items
+        )
+        return certify_circle_packing(
+            target_id, centers, radii, width=ctx.width, height=ctx.height, repair=ctx.repair
         )

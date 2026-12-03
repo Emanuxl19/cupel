@@ -55,7 +55,7 @@ def _format_shinka_result(res: EvaluationResult) -> tuple[dict[str, Any], bool]:
         feedback = f"CUPEL rejected candidate: {reason} (violations={len(res.violations)})."
 
     metrics: dict[str, Any] = {
-        "combined_score": score,
+        "combined_score": res.engine_fitness(),
         "public": public,
         "private": private,
         "text_feedback": feedback[:_MAX_FEEDBACK_CHARS],
