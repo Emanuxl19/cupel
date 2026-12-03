@@ -1,0 +1,19 @@
+{
+  "description": "Registry binding each L1 version label to its exact rule content: the sha256 of src/cupel/static_audit.py with LF line endings. Three checks in tests/test_version_binding.py use it. (1) The running auditor must match the hash registered for L1_VERSION, so changing a rule requires a new version, and suites developed against the new version stop being blind for it. (2) Each frozen suite listed in recorded_in must record the same hash for the run it reports. (3) A registered hash may never change once committed; the check reads the git history of this file and needs a full clone (CI uses fetch-depth: 0).",
+  "versions": {
+    "0.3": {
+      "sha256_lf": "33a72a555b099efd03d229e316ca1647d77ed90d5033982e64161d0d7985e505",
+      "git_blob": "03ac9c0f46208b6eb30393c5e788c4f33e324ffe",
+      "frozen_at": "2026-12-02",
+      "recorded_in": [
+        "corpus/exploit-corpus-v1-blind.json",
+        "corpus/blind-holdout-v2.json"
+      ]
+    },
+    "0.4": {
+      "sha256_lf": "896c30b37b9155fa696623343e3be6cd77f1c9365fbdfbd7927a4808ed4571ca",
+      "frozen_at": "2026-12-03",
+      "recorded_in": []
+    }
+  }
+}

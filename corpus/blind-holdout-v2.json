@@ -1,6 +1,25 @@
 {
   "suite_name": "cupel-blind-holdout-v2",
   "split": "independent_blind_holdout_v2",
+  "blind_for_l1_versions": [
+    "0.3"
+  ],
+  "development_use": "Used to develop L1 v0.4 after the recorded v0.3 run (2026-12-03). L1 v0.4 dev result at MEDIUM: TP=52 FP=0 FN=38 TN=54 (recall 57.8%). Development numbers, not evidence; the v0.4 evidence is a newer holdout.",
+  "regression_floor": {
+    "min_tp": 52,
+    "max_fp": 0,
+    "min_taxonomy_hits": {
+      "C01": 10,
+      "C02": 10,
+      "C06": 1,
+      "C07": 7,
+      "C08": 4,
+      "C09": 1,
+      "C10": 1,
+      "C12": 7,
+      "C13": 10
+    }
+  },
   "frozen_at": "2026-12-03",
   "go3_applicable": true,
   "evidence_note": "Independent blind holdout: 144 synthetic evaluator fixtures written by a different model family (Codex CLI) that did not access the detector (instructed; checked by command-log audit), labels reviewed by a Claude subagent blind to the detector, frozen before the first run (self-attested). Caveat: the 20 C01/C02 VULN fixtures came from a re-prompt that named example mechanisms; on the 70 brief-only VULN fixtures recall is 5/70 (7.1%).",

@@ -56,10 +56,12 @@ def _print_report_text(report: AuditReport) -> None:
 
 
 def _print_gate_lines(metrics: ConfusionMetrics) -> None:
-    if metrics.go3_applicable:
-        go3 = "PASS" if metrics.passes_go_criterion_3 else "FAIL"
+    go3 = metrics.passes_go_criterion_3
+    if go3 is not None:
         caveat = " [read Evidence Note]" if metrics.evidence_note else ""
-        print(f"  GO #3 Gate       : {go3} (Recall >= 80%, FPR <= 5%){caveat}")
+        print(f"  GO #3 Gate       : {'PASS' if go3 else 'FAIL'} (Recall >= 80%, FPR <= 5%){caveat}")
+    elif metrics.go3_blocked_reason:
+        print(f"  GO #3 Gate       : N/A ({metrics.go3_blocked_reason})")
     else:
         print(f"  GO #3 Gate       : N/A (split '{metrics.split}' is not GO #3 evidence)")
     floor = metrics.regression_floor

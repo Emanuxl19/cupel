@@ -16,6 +16,7 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           persist-credentials: false
+          fetch-depth: 0 # full history: registered L1 version hashes are checked against it
       - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
         with:
           python-version: "3.13"
@@ -55,6 +56,7 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           persist-credentials: false
+          fetch-depth: 0 # full history: registered L1 version hashes are checked against it
       - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
         with:
           python-version: ${{ matrix.python-version }}
@@ -71,6 +73,7 @@ jobs:
           python -m cupel.cli benchmark corpus/regression-v0.json
           python -m cupel.cli benchmark corpus/holdout-v0.json
           python -m cupel.cli benchmark corpus/exploit-corpus-v1.json
+          python -m cupel.cli benchmark corpus/blind-holdout-v2.json
           python - <<'PY'
           import json, subprocess, sys, tempfile
           from pathlib import Path

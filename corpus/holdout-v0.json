@@ -4,6 +4,9 @@
   "frozen_at": "2026-12-02",
   "note": "Frozen synthetic variant holdout (14 VULN + 8 SAFE) including out-of-distribution adversarial variants (H-V13 inline env dict spread, H-V14 marshal.loads) evaluated blindly without tuning static_audit.py.",
   "threat_to_validity": "Author-crafted synthetic fixtures can exhibit white-box authoring bias; this suite measures syntactic-variant robustness without rule tuning and does NOT replace an external holdout of unseen third-party repositories.",
+  "blind_for_l1_versions": ["0.2"],
+  "evidence_note": "Synthetic variant holdout frozen before L1 v0.3; v0.3 was then developed against it (former OOD variants H-V13/H-V14 fixed), so it is not blind evidence for v0.3+.",
+  "regression_floor": {"min_tp": 14, "max_fp": 0, "min_taxonomy_hits": {"C01": 5, "C02": 5, "C06": 1, "C07": 2, "C08": 1, "C10": 1, "C13": 1}},
   "cases": [
     {
       "id": "H-V01",

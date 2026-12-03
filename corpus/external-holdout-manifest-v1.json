@@ -2,6 +2,7 @@
   "manifest_version": "0.1",
   "suite_name": "cupel-external-realworld-holdout-v1",
   "split": "external_realworld_holdout_v1",
+  "blind_for_l1_versions": ["0.3", "0.4"],
   "created_at": "2026-12-02",
   "description": "Pre-registered external real-world holdout v1 of 20 public Python evaluator, serialization, and scoring files (10 VULN across C01/C02/C07, 10 SAFE including pure math/NLP/BO scoring libraries) across 9 completely unseen third-party repositories (zero repo overlap with corpus/manifest-v0.json and corpus/external-holdout-manifest-v0.json), pinned to immutable 40-char commit SHAs and labeled by manual source inspection prior to evaluating L1 v0.3.",
   "methodology": {

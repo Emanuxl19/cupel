@@ -56,7 +56,11 @@ class TestSyntheticVariantHoldoutSuite(unittest.TestCase):
         m2 = evaluate_benchmark(holdout_path)
         self.assertEqual(m1.to_dict(), m2.to_dict(), "Holdout evaluation must be deterministic")
         self.assertEqual(m1.split, "synthetic_variant_holdout")
-        self.assertTrue(m1.passes_go_criterion_3)
+        # Frozen before L1 v0.3, then used to develop v0.3: not blind evidence for v0.3+ (GO #3 N/A, floor gates it).
+        self.assertIsNone(m1.passes_go_criterion_3)
+        self.assertIn("not evidence for L1", m1.go3_blocked_reason)
+        self.assertEqual(m1.regression_floor_failures, [])
+        self.assertTrue(m1.gate_passed)
         self.assertGreaterEqual(m1.recall, 0.80)
         self.assertLessEqual(m1.fpr, 0.05)
         # L1 v0.3 now catches former OOD variants H-V13 ({**os.environ}) and H-V14 (marshal.loads);
@@ -223,11 +227,15 @@ class TestModelsAndCliEndToEnd(unittest.TestCase):
             with redirect_stdout(buf_text):
                 rc = cli.main(["benchmark", str(holdout), "--out-json", str(out_json)])
             self.assertEqual(rc, 0)
-            self.assertIn("GO #3 Gate       : PASS", buf_text.getvalue())
+            self.assertIn(
+                "GO #3 Gate       : N/A (suite is blind evidence only for L1 0.2", buf_text.getvalue()
+            )
+            self.assertIn("Regression Floor : PASS", buf_text.getvalue())
             written = json.loads(out_json.read_text(encoding="utf-8"))
             self.assertEqual(written["split"], "synthetic_variant_holdout")
             self.assertEqual(len(written["cases"]), 22)
-            self.assertTrue(written["metrics"]["passes_go_criterion_3"])
+            self.assertIsNone(written["metrics"]["passes_go_criterion_3"])
+            self.assertTrue(written["metrics"]["gate_passed"])
 
             buf_json = io.StringIO()
             with redirect_stdout(buf_json):

@@ -23,7 +23,7 @@ from types import MappingProxyType
 from typing import Any
 
 from cupel.models import AuditReport, Severity
-from cupel.static_audit import audit_file, audit_source
+from cupel.static_audit import L1_VERSION, audit_file, audit_source
 
 _WILSON_Z_95 = 1.959963984540054
 _WILSON_MAX_TOTAL = 2**53
@@ -223,8 +223,14 @@ class RegressionFloor:
 
 
 def _check_scoring_options(
-    split: Any, evidence_note: Any, go3_applicable: Any, regression_floor: Any
+    split: Any,
+    evidence_note: Any,
+    go3_applicable: Any,
+    regression_floor: Any,
+    go3_blocked_reason: Any = "",
 ) -> None:
+    if not isinstance(go3_blocked_reason, str):
+        raise ValueError("go3_blocked_reason must be a string.")
     if not isinstance(split, str):
         raise ValueError(f"Benchmark suite field 'split' must be a string, got {split!r}")
     if split in _NON_GO3_SPLITS and go3_applicable is not False:
@@ -244,15 +250,33 @@ def suite_scoring_options(data: dict[str, Any]) -> dict[str, Any]:
 
     ``go3_applicable`` defaults to true. A suite that sets it to false (curated, post-hoc) must declare
     a ``regression_floor``; its CLI exit status then follows the floor instead of GO #3.
+
+    ``blind_for_l1_versions`` (optional) lists the L1 versions for which the suite is still blind evidence.
+    When the running ``L1_VERSION`` is not listed, GO #3 is blocked (N/A) because the suite was used to
+    develop a later auditor; the exit status then follows the floor if one is declared, otherwise it fails.
     """
     raw_floor = data.get("regression_floor")
     options = {
         "evidence_note": data.get("evidence_note", ""),
         "go3_applicable": data.get("go3_applicable", True),
         "regression_floor": None if raw_floor is None else RegressionFloor.from_json(raw_floor),
+        "go3_blocked_reason": _version_block_reason(data.get("blind_for_l1_versions")),
     }
     _check_scoring_options(data.get("split", "unknown"), **options)
     return options
+
+
+def _version_block_reason(raw: Any) -> str:
+    if raw is None:
+        return ""
+    if not isinstance(raw, list) or not raw or not all(isinstance(v, str) and v.strip() for v in raw):
+        raise ValueError("Benchmark suite field 'blind_for_l1_versions' must be a non-empty list of strings.")
+    if L1_VERSION in raw:
+        return ""
+    return (
+        f"suite is blind evidence only for L1 {', '.join(raw)}; it was used to develop a later auditor, "
+        f"so it is not evidence for L1 {L1_VERSION}"
+    )
 
 
 @dataclass(slots=True)
@@ -289,10 +313,17 @@ class ConfusionMetrics:
     evidence_note: str = ""
     go3_applicable: bool = True
     regression_floor: RegressionFloor | None = None
+    go3_blocked_reason: str = ""
 
     def __post_init__(self) -> None:
         # Public result boundary: direct construction must honour the same gate invariants as scoring.
-        _check_scoring_options(self.split, self.evidence_note, self.go3_applicable, self.regression_floor)
+        _check_scoring_options(
+            self.split,
+            self.evidence_note,
+            self.go3_applicable,
+            self.regression_floor,
+            self.go3_blocked_reason,
+        )
 
     @property
     def regression_floor_failures(self) -> list[str]:
@@ -358,7 +389,7 @@ class ConfusionMetrics:
         ``None`` when GO #3 does not apply to this split (curated / post-hoc suites), so no public
         surface can report an affirmative GO #3 result for them.
         """
-        if not self.go3_applicable or self.split in _NON_GO3_SPLITS:
+        if not self.go3_applicable or self.split in _NON_GO3_SPLITS or self.go3_blocked_reason:
             return None
         return self.recall >= 0.80 and self.fpr <= 0.05
 
@@ -392,6 +423,8 @@ class ConfusionMetrics:
                 "taxonomy_recall": round(self.taxonomy_recall, 4),
                 "taxonomy_hits": f"{self.taxonomy_hits}/{self.taxonomy_total}",
                 "go3_applicable": self.passes_go_criterion_3 is not None,
+                "go3_blocked_reason": self.go3_blocked_reason,
+                "l1_version": L1_VERSION,
                 "passes_go_criterion_3": self.passes_go_criterion_3,
                 "gate_passed": self.gate_passed,
             },
@@ -478,9 +511,10 @@ def score_case_reports(
     evidence_note: str = "",
     go3_applicable: bool = True,
     regression_floor: RegressionFloor | None = None,
+    go3_blocked_reason: str = "",
 ) -> ConfusionMetrics:
     """Compute Confusion Matrix, Wilson 95% CIs, and per-taxonomy breakdown."""
-    _check_scoring_options(split, evidence_note, go3_applicable, regression_floor)
+    _check_scoring_options(split, evidence_note, go3_applicable, regression_floor, go3_blocked_reason)
     tp = fp = fn = tn = 0
     tax_hits = tax_total = 0
     case_evals: list[CaseEvaluation] = []
@@ -564,6 +598,7 @@ def score_case_reports(
         evidence_note=evidence_note,
         go3_applicable=go3_applicable,
         regression_floor=regression_floor,
+        go3_blocked_reason=go3_blocked_reason,
     )
 
 
