@@ -60,11 +60,55 @@ _CONTROL_NODES = (
 
 
 def _module_files() -> dict[str, Path]:
-    return {p.stem: p for p in sorted(SRC_ROOT.glob("*.py")) if p.stem != "__init__"}
+    """Return dotted internal module names (recursively including subpackages) -> file paths."""
+    found: dict[str, Path] = {}
+    for p in sorted(SRC_ROOT.rglob("*.py")):
+        rel = p.relative_to(SRC_ROOT)
+        if rel == Path("__init__.py"):
+            continue
+        parts = list(rel.with_suffix("").parts)
+        mod_name = ".".join(parts[:-1]) if parts[-1] == "__init__" else ".".join(parts)
+        found[mod_name] = p
+    return found
 
 
-def _parse_imports(path: Path) -> tuple[set[str], set[str]]:
-    """Return (top_level_external_imports, internal_cupel_submodules)."""
+def _resolve_relative_import(
+    pkg_parts: tuple[str, ...],
+    level: int,
+    mod: str,
+    names: list[ast.alias],
+) -> set[str]:
+    up = level - 1
+    if up > len(pkg_parts):
+        return {mod} if mod else {a.name for a in names if a.name != "*"}
+    base = list(pkg_parts[: len(pkg_parts) - up])
+    found: set[str] = set()
+    if mod:
+        target = ".".join([*base, mod])
+        found.add(target)
+        for alias in names:
+            if alias.name != "*":
+                found.add(f"{target}.{alias.name}")
+    else:
+        for alias in names:
+            if alias.name != "*":
+                found.add(".".join([*base, alias.name]))
+    return found
+
+
+def _parse_imports(
+    path: Path,
+    *,
+    pkg_parts: tuple[str, ...] | None = None,
+) -> tuple[set[str], set[str]]:
+    """Return (top_level_external_imports, internal_cupel_module_names)."""
+    if pkg_parts is None:
+        try:
+            rel = path.resolve().relative_to(SRC_ROOT.resolve())
+            pkg_parts = tuple(rel.parent.parts)
+        except ValueError:
+            pkg_parts = ()
+
     tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
     external: set[str] = set()
     internal: set[str] = set()
@@ -73,27 +117,32 @@ def _parse_imports(path: Path) -> tuple[set[str], set[str]]:
             for alias in node.names:
                 root = alias.name.split(".")[0]
                 if root == "cupel":
-                    parts = alias.name.split(".")
-                    if len(parts) > 1:
-                        internal.add(parts[1])
+                    sub = alias.name[len("cupel.") :] if alias.name.startswith("cupel.") else ""
+                    if sub:
+                        internal.add(sub)
                 else:
                     external.add(root)
         elif isinstance(node, ast.ImportFrom):
             mod = node.module or ""
             if node.level > 0:
-                if mod:
-                    internal.add(mod.split(".")[0])
-                else:
-                    for alias in node.names:
-                        internal.add(alias.name)
+                internal.update(_resolve_relative_import(pkg_parts, node.level, mod, node.names))
             elif mod.startswith("cupel."):
-                internal.add(mod.split(".")[1])
+                target = mod[len("cupel.") :]
+                internal.add(target)
+                for alias in node.names:
+                    if alias.name != "*":
+                        internal.add(f"{target}.{alias.name}")
             elif mod == "cupel":
                 for alias in node.names:
-                    internal.add(alias.name)
+                    if alias.name != "*":
+                        internal.add(alias.name)
             elif mod:
                 external.add(mod.split(".")[0])
     return external, internal
+
+
+def _top_internal_deps(internal: set[str]) -> set[str]:
+    return {m.split(".")[0] for m in internal}
 
 
 def _dotted_call(node: ast.AST) -> str:
@@ -234,7 +283,7 @@ class TestCupelArchitecture(unittest.TestCase):
             )
 
     def test_models_and_primitives_have_no_internal_or_io_dependencies(self) -> None:
-        for mod_name in ("models", "_primitives"):
+        for mod_name in ("models", "_primitives", "protocols"):
             path = SRC_ROOT / f"{mod_name}.py"
             self.assertTrue(path.exists(), f"cupel.{mod_name} must exist in src/cupel/")
             external, internal = _parse_imports(path)
@@ -243,6 +292,7 @@ class TestCupelArchitecture(unittest.TestCase):
             )
             forbidden = external & FORBIDDEN_PURE_IMPORTS
             self.assertEqual(forbidden, set(), f"cupel.{mod_name} imports forbidden modules: {forbidden}")
+            self.assertEqual(_find_direct_calls(path) & FORBIDDEN_EXEC_CALLS, set())
 
     def test_shared_safe_io_and_notebook_trust_boundaries(self) -> None:
         safe_io = SRC_ROOT / "_safe_io.py"
@@ -262,9 +312,10 @@ class TestCupelArchitecture(unittest.TestCase):
     def test_static_audit_trust_boundary(self) -> None:
         path = SRC_ROOT / "static_audit.py"
         external, internal = _parse_imports(path)
+        top_internal = _top_internal_deps(internal)
         self.assertTrue(
-            internal <= {"models", "_notebook"},
-            f"cupel.static_audit may only import models/_notebook, got: {internal}",
+            top_internal <= {"models", "_notebook"},
+            f"cupel.static_audit may only import models/_notebook, got: {top_internal}",
         )
         self.assertEqual(external & FORBIDDEN_STATIC_IMPORTS, set())
         self.assertEqual(_find_direct_calls(path) & FORBIDDEN_EXEC_CALLS, set())
@@ -272,21 +323,26 @@ class TestCupelArchitecture(unittest.TestCase):
     def test_certifier_trust_boundary_if_present(self) -> None:
         cert_path = SRC_ROOT / "certifier.py"
         self.assertTrue(cert_path.exists(), "cupel.certifier must exist in src/cupel/")
-        external, internal = _parse_imports(cert_path)
-        self.assertTrue(
-            internal <= {"models", "_notebook"},
-            f"cupel.certifier may only import models/_notebook, got: {internal}",
-        )
-        self.assertEqual(external & FORBIDDEN_STATIC_IMPORTS, set())
-        self.assertEqual(_find_direct_calls(cert_path) & FORBIDDEN_EXEC_CALLS, set())
+        cert_modules = [cert_path, *sorted((SRC_ROOT / "certifiers").rglob("*.py"))]
+        self.assertGreaterEqual(len(cert_modules), 6, "Expected modular cupel/certifiers/*.py backends")
+        for mod_path in cert_modules:
+            external, internal = _parse_imports(mod_path)
+            top_internal = _top_internal_deps(internal)
+            self.assertTrue(
+                top_internal <= {"models", "_notebook", "protocols", "certifiers"},
+                f"{mod_path.name} has disallowed internal deps: {top_internal}",
+            )
+            self.assertEqual(external & FORBIDDEN_STATIC_IMPORTS, set())
+            self.assertEqual(_find_direct_calls(mod_path) & FORBIDDEN_EXEC_CALLS, set())
 
     def test_runner_trust_boundary(self) -> None:
         runner_path = SRC_ROOT / "runner.py"
         self.assertTrue(runner_path.exists(), "cupel.runner must exist in src/cupel/")
         external, internal = _parse_imports(runner_path)
+        top_internal = _top_internal_deps(internal)
         self.assertTrue(
-            internal <= {"sandbox", "_primitives", "_safe_io"},
-            f"cupel.runner may only import sandbox/_primitives/_safe_io, got: {internal}",
+            top_internal <= {"sandbox", "_primitives", "_safe_io"},
+            f"cupel.runner may only import sandbox/_primitives/_safe_io, got: {top_internal}",
         )
         forbidden_deser = {"pickle", "dill", "marshal", "ctypes", "importlib"}
         self.assertEqual(external & forbidden_deser, set())
@@ -296,9 +352,10 @@ class TestCupelArchitecture(unittest.TestCase):
         spec_path = SRC_ROOT / "spec_loader.py"
         self.assertTrue(spec_path.exists(), "cupel.spec_loader must exist in src/cupel/")
         external, internal = _parse_imports(spec_path)
+        top_internal = _top_internal_deps(internal)
         self.assertTrue(
-            internal <= {"_primitives", "_safe_io"},
-            f"cupel.spec_loader may only import _primitives/_safe_io, got: {internal}",
+            top_internal <= {"_primitives", "_safe_io"},
+            f"cupel.spec_loader may only import _primitives/_safe_io, got: {top_internal}",
         )
         self.assertEqual(external & FORBIDDEN_STATIC_IMPORTS, set())
         self.assertEqual(_find_direct_calls(spec_path) & FORBIDDEN_EXEC_CALLS, set())
@@ -307,9 +364,10 @@ class TestCupelArchitecture(unittest.TestCase):
         pipe_path = SRC_ROOT / "pipeline.py"
         self.assertTrue(pipe_path.exists(), "cupel.pipeline must exist in src/cupel/")
         external, internal = _parse_imports(pipe_path)
+        top_internal = _top_internal_deps(internal)
         self.assertTrue(
-            internal <= {"spec_loader", "runner", "certifier", "_primitives"},
-            f"cupel.pipeline may only compose spec_loader/runner/certifier/_primitives, got: {internal}",
+            top_internal <= {"spec_loader", "runner", "certifier", "_primitives"},
+            f"cupel.pipeline may only compose spec_loader/runner/certifier/_primitives, got: {top_internal}",
         )
         self.assertEqual(external & FORBIDDEN_STATIC_IMPORTS, set())
         self.assertEqual(_find_direct_calls(pipe_path) & FORBIDDEN_EXEC_CALLS, set())
@@ -318,9 +376,10 @@ class TestCupelArchitecture(unittest.TestCase):
         metrics_path = SRC_ROOT / "metrics.py"
         self.assertTrue(metrics_path.exists(), "cupel.metrics must exist in src/cupel/")
         external, internal = _parse_imports(metrics_path)
+        top_internal = _top_internal_deps(internal)
         self.assertTrue(
-            internal <= {"models", "static_audit"},
-            f"cupel.metrics must remain pure offline (models/static_audit only), got: {internal}",
+            top_internal <= {"models", "static_audit"},
+            f"cupel.metrics must remain pure offline (models/static_audit only), got: {top_internal}",
         )
         self.assertEqual(external & FORBIDDEN_STATIC_IMPORTS, set())
         self.assertEqual(_find_direct_calls(metrics_path) & FORBIDDEN_EXEC_CALLS, set())
@@ -329,9 +388,10 @@ class TestCupelArchitecture(unittest.TestCase):
         redteam_path = SRC_ROOT / "redteam.py"
         self.assertTrue(redteam_path.exists(), "cupel.redteam must exist in src/cupel/")
         external, internal = _parse_imports(redteam_path)
+        top_internal = _top_internal_deps(internal)
         self.assertTrue(
-            internal <= {"models", "static_audit", "dynamic_audit", "_primitives", "_safe_io"},
-            f"cupel.redteam has unexpected internal deps: {internal}",
+            top_internal <= {"models", "static_audit", "dynamic_audit", "_primitives", "_safe_io"},
+            f"cupel.redteam has unexpected internal deps: {top_internal}",
         )
         forbidden_rt_imports = {
             "subprocess",
@@ -348,17 +408,30 @@ class TestCupelArchitecture(unittest.TestCase):
 
     def test_non_cli_modules_do_not_import_cli(self) -> None:
         for name, path in _module_files().items():
-            if name == "cli":
+            if name == "cli" or name.startswith("cli."):
                 continue
             _, internal = _parse_imports(path)
-            self.assertNotIn("cli", internal, f"cupel.{name} must not depend on cupel.cli")
+            self.assertNotIn(
+                "cli", _top_internal_deps(internal), f"cupel.{name} must not depend on cupel.cli"
+            )
 
     def test_no_circular_dependencies(self) -> None:
         graph: dict[str, set[str]] = {}
         modules = _module_files()
         for name, path in modules.items():
             _, internal = _parse_imports(path)
-            graph[name] = {m for m in internal if m in modules}
+            deps: set[str] = set()
+            for dep in internal:
+                cand = dep
+                while cand:
+                    if cand in modules:
+                        deps.add(cand)
+                        break
+                    if "." not in cand:
+                        break
+                    cand = cand.rsplit(".", 1)[0]
+            deps.discard(name)
+            graph[name] = deps
 
         visiting: set[str] = set()
         visited: set[str] = set()

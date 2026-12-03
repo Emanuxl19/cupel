@@ -21,22 +21,17 @@ from typing import Any
 
 from cupel._primitives import is_strict_finite_number, is_strict_int
 from cupel.certifier import (
+    BUILTIN_CERTIFICATE_BACKENDS,
     CertificationResult,
     certify_circle_packing,
     certify_squares_in_square,
     certify_tammes_sphere,
+    get_certificate_backend,
 )
 from cupel.runner import run_candidate_isolated, validate_container_options
 from cupel.spec_loader import ProblemSpec, load_and_validate_spec
 
-SUPPORTED_CERTIFIERS = frozenset(
-    {
-        "interval_packing_v1",
-        "interval_squares_v1",
-        "interval_tammes_v1",
-    }
-)
-_EXACT_ZERO_CERTIFIERS = frozenset({"interval_packing_v1", "interval_squares_v1"})
+SUPPORTED_CERTIFIERS = frozenset(BUILTIN_CERTIFICATE_BACKENDS)
 _MAX_CERT_ITEMS = 500
 _MIN_OUTPUT_BYTES = 16
 _MAX_OUTPUT_BYTES_CAP = 16 * 1024 * 1024
@@ -237,7 +232,8 @@ def _validate_certifiers_policy(spec: ProblemSpec) -> tuple[str | None, str | No
             f"unsupported_certifier: multiple distinct certifiers {list(spec.certifiers)!r} are not supported in one pass",
         )
     chosen = spec.certifiers[0]
-    if chosen in _EXACT_ZERO_CERTIFIERS and spec.exact_tolerance > 0.0:
+    backend = get_certificate_backend(chosen)
+    if backend is not None and backend.requires_zero_tolerance and spec.exact_tolerance > 0.0:
         return (
             None,
             f"unsupported_spec_policy: exact certifier {chosen!r} requires certification.exact_tolerance == 0.0, got {spec.exact_tolerance:g}",
@@ -265,7 +261,8 @@ def _validate_common_options(
             None,
             f"invalid_input: max_output_bytes must be an int in [{_MIN_OUTPUT_BYTES}, {_MAX_OUTPUT_BYTES_CAP}]",
         )
-    min_items = 2 if certifier_name == "interval_tammes_v1" else 1
+    backend = get_certificate_backend(certifier_name) if certifier_name is not None else None
+    min_items = backend.min_items if backend is not None else 1
     if expected_items is not None and (
         not is_strict_int(expected_items) or not (min_items <= expected_items <= _MAX_CERT_ITEMS)
     ):
@@ -685,7 +682,13 @@ def _run_validated_pipeline(
             duration_seconds=run_rep.duration_seconds,
         )
 
-    can_repair = cfg.allow_repair and spec.auto_repair_ulps > 0 and spec.objective == "maximize"
+    backend = get_certificate_backend(cfg.certifier_name) if cfg.certifier_name is not None else None
+    can_repair = (
+        cfg.allow_repair
+        and spec.auto_repair_ulps > 0
+        and spec.objective == "maximize"
+        and bool(backend and backend.supports_repair)
+    )
     cert_res, cert_err = _dispatch_l3_certifier(cfg, run_rep.output, can_repair=can_repair)
     if cert_err is not None or cert_res is None:
         return reject_evaluation(

@@ -128,8 +128,8 @@ Enforced automatically on every push by AST fitness tests in [`tests/test_archit
 
 - **Zero external Python runtime dependencies:** `src/cupel` imports exclusively Python 3.11+ stdlib (driving optional Docker/Podman binaries via `subprocess` for `container` mode).
 - **Strict trust boundaries:**
-  - `cupel.models`, `cupel._primitives`, `cupel._notebook`: pure zero-I/O modules (no `os`, `subprocess`, network, or `exec`/`eval`).
-  - `cupel.static_audit` (L1), `cupel.certifier` (L3), `cupel.spec_loader`, `cupel.metrics`: treat all target `.py`/`.ipynb`/`.toml` files as **untrusted text** — never execute candidate code or import `subprocess`/`pickle`/`importlib`/network modules.
+  - `cupel.models`, `cupel._primitives`, `cupel._notebook`, `cupel.protocols`: pure zero-I/O modules (no `os`, `subprocess`, network, or `exec`/`eval`); `cupel.protocols` defines `@runtime_checkable` plugin contracts (`CertificateBackend`, `IsolationBackend`, `EvaluatorAdapter`, `FindingRule`).
+  - `cupel.static_audit` (L1), `cupel.certifier` / `cupel.certifiers` (`interval`, `circle_packing`, `squares`, `tammes`, `notebook_audit`, plus immutable `BUILTIN_CERTIFICATE_BACKENDS` registry), `cupel.spec_loader`, `cupel.metrics`: treat all target `.py`/`.ipynb`/`.toml` files as **untrusted text** — never execute candidate code or import `subprocess`/`pickle`/`importlib`/network modules.
   - `cupel._safe_io`: unified TOCTOU-hardened bounded reader (`O_NOFOLLOW | O_NONBLOCK | O_BINARY`, `ELOOP`, `fstat` + `S_ISREG`) shared by `runner`, `spec_loader`, `dynamic_audit`, and `redteam`.
   - `cupel.sandbox` & `cupel.runner` (L2): dual isolation backend (`subprocess` for process isolation only; `container` for OS-level OCI containment with `--network=none`, `--read-only`, `--cap-drop=ALL`, `--memory`, `--pids-limit`, non-root `65534:65534`), bounded $O(1)$-RAM stream draining, JSON-only IPC (no `pickle`), and fail-closed `os._exit(0)` / `OverflowError` / `RecursionError` handling.
   - `cupel.pipeline`: composes `spec_loader → runner → host-side recomputation (C06) → L3 geometric certifier (C08)` with exact ULP repair budgets and no silent sandbox downgrade.
