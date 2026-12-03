@@ -98,26 +98,37 @@ PYTHONPATH=src python -m cupel.cli benchmark-manifest corpus/external-holdout-ma
 # 7. Optional Layer 4: Budget-capped adversarial red-teaming verified in L2 ($0 local Ollama or BYOK HTTPS)
 PYTHONPATH=src python -m cupel.cli redteam path/to/evaluator.py \
   --model qwen2.5-coder:7b --max-calls 3 --max-cost-usd 0.0 --format json
+
+# 8. Measure reproducible wall-clock latency overhead (baseline vs subprocess vs container)
+PYTHONPATH=src python -m cupel.cli bench-overhead \
+  --trials 5 --warmup 1 --workloads-ms 0,5,50 --modes subprocess,container --format text
 ```
 
-### Drop-in OpenEvolve / ShinkaEvolve Python Adapter
+### Drop-in OpenEvolve & ShinkaEvolve Python Adapters
 
 Replace an unsafe in-process evaluator with a TOCTOU-free, C01/C02/C06/C07/C08-hardened evaluator in 3 lines:
 
 ```python
-from cupel.pipeline import make_openevolve_evaluator
+from cupel import hardened_evaluator
+from cupel.adapters import make_shinkaevolve_evaluator
 
-# Validates problem.toml eagerly and pins the immutable ProblemSpec against disk TOCTOU & cwd drift.
-# Pass sandbox_mode="container" on Linux/Docker hosts for OS-level containment of hostile candidates.
-evaluate = make_openevolve_evaluator(
+# OpenEvolve (returns finite JSON-safe {"combined_score": ..., "sum_radii": ..., "certified": 0.0|1.0})
+evaluate = hardened_evaluator(
+    "docs/problem-spec-v0.toml",
+    engine="openevolve",
+    expected_items=26,
+    sandbox_mode="container",  # OS-level Docker/Podman isolation on Linux hosts
+    allow_repair=False,
+)
+metrics = evaluate("path/to/candidate_program.py")
+
+# ShinkaEvolve native tuple contract (returns (metrics_dict, correct_bool))
+evaluate_shinka = make_shinkaevolve_evaluator(
     "docs/problem-spec-v0.toml",
     expected_items=26,
     sandbox_mode="container",
-    allow_repair=False,  # set True only when spec certification.auto_repair_ulps > 0
 )
-
-# Drop-in callable returning finite JSON-safe {"combined_score": ..., "sum_radii": ..., "certified": 0.0|1.0}
-metrics = evaluate("path/to/candidate_program.py")
+shinka_metrics, is_valid = evaluate_shinka("path/to/candidate_program.py")
 ```
 
 ---
@@ -132,7 +143,8 @@ Enforced automatically on every push by AST fitness tests in [`tests/test_archit
   - `cupel.static_audit` (L1), `cupel.certifier` / `cupel.certifiers` (`interval`, `circle_packing`, `squares`, `tammes`, `notebook_audit`, plus immutable `BUILTIN_CERTIFICATE_BACKENDS` registry), `cupel.spec_loader`, `cupel.metrics`: treat all target `.py`/`.ipynb`/`.toml` files as **untrusted text** — never execute candidate code or import `subprocess`/`pickle`/`importlib`/network modules.
   - `cupel._safe_io`: unified TOCTOU-hardened bounded reader (`O_NOFOLLOW | O_NONBLOCK | O_BINARY`, `ELOOP`, `fstat` + `S_ISREG`) shared by `runner`, `spec_loader`, `dynamic_audit`, and `redteam`.
   - `cupel.sandbox` & `cupel.runner` (L2): dual isolation backend (`subprocess` for process isolation only; `container` for OS-level OCI containment with `--network=none`, `--read-only`, `--cap-drop=ALL`, `--memory`, `--pids-limit`, non-root `65534:65534`), bounded $O(1)$-RAM stream draining, JSON-only IPC (no `pickle`), and fail-closed `os._exit(0)` / `OverflowError` / `RecursionError` handling.
-  - `cupel.pipeline`: composes `spec_loader → runner → host-side recomputation (C06) → L3 geometric certifier (C08)` with exact ULP repair budgets and no silent sandbox downgrade.
+  - `cupel.pipeline` & `cupel.adapters`: composes `spec_loader → runner → host-side recomputation (C06) → L3 geometric certifier (C08)` with exact ULP repair budgets, no silent sandbox downgrade, and eager TOCTOU-immune adapters for OpenEvolve (`OpenEvolveAdapter`) and ShinkaEvolve (`ShinkaEvolveAdapter` / `make_shinkaevolve_evaluator`).
+  - `cupel.overhead`: reproducible wall-clock latency benchmark (`cupel-guard bench-overhead`) comparing baseline in-process execution against `subprocess` and `container` isolation modes.
   - `cupel.redteam` (L4, strictly opt-in): zero-dependency stdlib OpenAI-compatible client (`https://` or loopback `http://`, redirects & link-local/unspecified IPs blocked, API keys scrubbed & never persisted or exposed to L2) + fail-closed `BudgetLedger` + deterministic L2 verification (`probe_custom_candidate`).
 - **Structural quality gates:** `ruff` (`C901 <= 18`, `PERF`, `PIE`, `BLE`), `mypy`, `unittest`, AST barriers (function size `<= 125 LOC`, nesting `<= 4`, zero nested `ast.walk` loops, zero unbounded direct recursion, zero duplicate shared constants, mandatory `allow_nan=False` in CLI JSON outputs), line/branch coverage ratchets (`>= 90.0% / >= 81.0%`), and live Linux Docker escape-resistance CI enforced via [`scripts/quality-gate.ps1`](scripts/quality-gate.ps1) and [`.github/workflows/ci.yml`](.github/workflows/ci.yml).
 

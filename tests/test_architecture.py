@@ -406,6 +406,30 @@ class TestCupelArchitecture(unittest.TestCase):
         self.assertEqual(external & forbidden_rt_imports, set())
         self.assertEqual(_find_direct_calls(redteam_path) & FORBIDDEN_EXEC_CALLS, set())
 
+    def test_adapters_trust_boundary(self) -> None:
+        adapters_path = SRC_ROOT / "adapters.py"
+        self.assertTrue(adapters_path.exists(), "cupel.adapters must exist in src/cupel/")
+        external, internal = _parse_imports(adapters_path)
+        top_internal = _top_internal_deps(internal)
+        self.assertTrue(
+            top_internal <= {"pipeline", "protocols", "_primitives"},
+            f"cupel.adapters has disallowed internal deps: {top_internal}",
+        )
+        self.assertEqual(external & FORBIDDEN_STATIC_IMPORTS, set())
+        self.assertEqual(_find_direct_calls(adapters_path) & FORBIDDEN_EXEC_CALLS, set())
+
+    def test_overhead_trust_boundary(self) -> None:
+        overhead_path = SRC_ROOT / "overhead.py"
+        self.assertTrue(overhead_path.exists(), "cupel.overhead must exist in src/cupel/")
+        external, internal = _parse_imports(overhead_path)
+        top_internal = _top_internal_deps(internal)
+        self.assertTrue(
+            top_internal <= {"runner", "_primitives"},
+            f"cupel.overhead has disallowed internal deps: {top_internal}",
+        )
+        self.assertEqual(external & FORBIDDEN_STATIC_IMPORTS, set())
+        self.assertEqual(_find_direct_calls(overhead_path) & FORBIDDEN_EXEC_CALLS, set())
+
     def test_non_cli_modules_do_not_import_cli(self) -> None:
         for name, path in _module_files().items():
             if name == "cli" or name.startswith("cli."):

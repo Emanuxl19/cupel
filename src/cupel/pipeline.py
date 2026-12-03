@@ -199,8 +199,8 @@ def check_runner_spec_policy(
             "unsupported_spec_policy: isolated runner strips environment unconditionally "
             "and cannot honor non-empty sandbox.env_allowlist"
         )
-    if spec.primary_metric == "certified":
-        return "unsupported_spec_policy: evaluator.primary_metric cannot use reserved name 'certified'"
+    if spec.primary_metric in {"certified", "repaired"}:
+        return f"unsupported_spec_policy: evaluator.primary_metric cannot use reserved name {spec.primary_metric!r}"
     if entrypoint is not None and entrypoint != spec.entrypoint:
         return (
             f"spec_policy_violation: --entrypoint {entrypoint!r} conflicts with "
@@ -797,6 +797,56 @@ def evaluate_candidate(
     )
 
 
+def compile_pipeline_config(
+    spec_path: str | Path,
+    *,
+    expected_items: int | None = None,
+    timeout_seconds: float | None = None,
+    max_output_bytes: int = 1_048_576,
+    allow_repair: bool = False,
+    host_scorer: Callable[[Any], float] | None = None,
+    container_width: Fraction = Fraction(1),
+    container_height: Fraction = Fraction(1),
+    container_side: Fraction = Fraction(1),
+    sandbox_mode: str | None = None,
+    container_image: str = "python:3.13-slim",
+    memory_mb: int | None = None,
+    pids_limit: int = 64,
+) -> _ValidatedPipelineConfig:
+    """Eagerly validate ``spec_path`` and pipeline options into an immutable config snapshot."""
+    spec_rep = load_and_validate_spec(spec_path)
+    if not spec_rep.valid or spec_rep.spec is None:
+        raise ValueError(f"Invalid problem spec {spec_path}: {spec_rep.issues}")
+    cfg, cfg_err = _validate_pipeline_config(
+        spec_rep.spec,
+        expected_items=expected_items,
+        timeout_seconds=timeout_seconds,
+        max_output_bytes=max_output_bytes,
+        allow_repair=allow_repair,
+        host_scorer=host_scorer,
+        container_width=container_width,
+        container_height=container_height,
+        container_side=container_side,
+        sandbox_mode=sandbox_mode,
+        container_image=container_image,
+        memory_mb=memory_mb,
+        pids_limit=pids_limit,
+    )
+    if cfg_err is not None or cfg is None:
+        raise ValueError(cfg_err or "Invalid evaluator options")
+    return cfg
+
+
+def run_compiled_pipeline(
+    candidate_path: str | Path,
+    cfg: _ValidatedPipelineConfig,
+    *,
+    args_payload: Any = None,
+) -> EvaluationResult:
+    """Execute a pre-validated immutable pipeline config against one candidate file."""
+    return _run_validated_pipeline(candidate_path, cfg, args_payload=args_payload)
+
+
 def make_openevolve_evaluator(
     spec_path: str | Path,
     *,
@@ -820,11 +870,8 @@ def make_openevolve_evaluator(
     ``_ValidatedPipelineConfig`` snapshot in the closure to eliminate disk TOCTOU,
     cwd drift, and redundant per-call policy re-validation.
     """
-    spec_rep = load_and_validate_spec(spec_path)
-    if not spec_rep.valid or spec_rep.spec is None:
-        raise ValueError(f"Invalid problem spec {spec_path}: {spec_rep.issues}")
-    cfg, cfg_err = _validate_pipeline_config(
-        spec_rep.spec,
+    cfg = compile_pipeline_config(
+        spec_path,
         expected_items=expected_items,
         timeout_seconds=timeout_seconds,
         max_output_bytes=max_output_bytes,
@@ -838,8 +885,6 @@ def make_openevolve_evaluator(
         memory_mb=memory_mb,
         pids_limit=pids_limit,
     )
-    if cfg_err is not None or cfg is None:
-        raise ValueError(cfg_err or "Invalid evaluator options")
 
     def _evaluate(program_path: str | Path) -> dict[str, float]:
         return _run_validated_pipeline(program_path, cfg).to_openevolve_metrics()

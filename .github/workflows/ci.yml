@@ -178,3 +178,7 @@ jobs:
               assert r1.confirmed and r2.confirmed and r3.confirmed, (r1, r2, r3)
           print("Automated PR/push L2 dynamic subset PASS (C01 + C02 + C06)")
           PY
+      - name: Measure live Linux subprocess vs container overhead benchmark
+        env:
+          PYTHONPATH: src
+        run: python -m cupel.cli bench-overhead --trials 2 --warmup 1 --workloads-ms 0,10 --modes subprocess,container --format text

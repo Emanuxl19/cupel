@@ -14,6 +14,7 @@ from cupel.corpus_runner import benchmark_manifest, scan_corpus
 from cupel.dynamic_audit import run_priority1_suite
 from cupel.metrics import ConfusionMetrics, evaluate_benchmark
 from cupel.models import AuditReport, Severity
+from cupel.overhead import run_overhead_benchmark
 from cupel.pipeline import check_runner_spec_policy, evaluate_candidate, reject_evaluation
 from cupel.redteam import BudgetLedger, OpenAICompatClient, run_redteam_loop
 from cupel.runner import reject_json_constant, run_candidate_isolated
@@ -143,6 +144,7 @@ def _build_parser() -> argparse.ArgumentParser:
 
     _add_runner_and_eval_parsers(sub)
     _add_redteam_parser(sub)
+    _add_overhead_parser(sub)
     return parser
 
 
@@ -266,6 +268,30 @@ def _add_redteam_parser(sub: Any) -> None:
     )
     p_rt.add_argument("--format", choices=["text", "json"], default="text")
     p_rt.add_argument("--out-json", type=Path, default=None)
+
+
+def _add_overhead_parser(sub: Any) -> None:
+    p_ov = sub.add_parser(
+        "bench-overhead",
+        help="Measure reproducible wall-clock latency overhead of CUPEL isolation modes vs baseline.",
+    )
+    p_ov.add_argument("--trials", type=int, default=5, help="Timed trials per workload [1..100]")
+    p_ov.add_argument("--warmup", type=int, default=1, help="Untimed warmup runs [0..10]")
+    p_ov.add_argument(
+        "--workloads-ms",
+        default="0,5,50",
+        help="Comma-separated synthetic workload durations in ms (e.g. '0,5,50')",
+    )
+    p_ov.add_argument(
+        "--modes",
+        default="subprocess",
+        help="Comma-separated isolation modes from {subprocess,container}",
+    )
+    p_ov.add_argument("--container-image", default="python:3.13-slim")
+    p_ov.add_argument("--memory-mb", type=int, default=128)
+    p_ov.add_argument("--pids-limit", type=int, default=32)
+    p_ov.add_argument("--format", choices=["text", "json"], default="text")
+    p_ov.add_argument("--out-json", type=Path, default=None)
 
 
 def _cmd_audit(args: argparse.Namespace) -> int:
@@ -549,6 +575,53 @@ def _cmd_redteam(args: argparse.Namespace) -> int:
     return 0
 
 
+def _split_csv_strict(raw: str, flag_name: str) -> list[str]:
+    if not raw or not raw.strip():
+        raise ValueError(f"{flag_name} must not be empty")
+    parts = [item.strip() for item in raw.split(",")]
+    if any(not item for item in parts):
+        raise ValueError(f"{flag_name} contains empty comma-separated item: {raw!r}")
+    return parts
+
+
+def _cmd_bench_overhead(args: argparse.Namespace) -> int:
+    try:
+        workloads = [float(x) for x in _split_csv_strict(args.workloads_ms, "--workloads-ms")]
+        modes = _split_csv_strict(args.modes, "--modes")
+        report = run_overhead_benchmark(
+            trials=args.trials,
+            warmup=args.warmup,
+            workloads_ms=workloads,
+            modes=modes,
+            container_image=args.container_image,
+            memory_mb=args.memory_mb,
+            pids_limit=args.pids_limit,
+        )
+        serialized = _dump_json(report.to_dict())
+        if args.out_json:
+            args.out_json.parent.mkdir(parents=True, exist_ok=True)
+            args.out_json.write_text(serialized, encoding="utf-8")
+    except (ValueError, OSError, RuntimeError) as exc:
+        if args.format == "json":
+            print(_dump_json({"ok": False, "error": str(exc)}))
+        else:
+            print(f"CUPEL Overhead Benchmark: ERROR ({exc})")
+        return 1
+
+    if args.format == "json":
+        print(serialized)
+    else:
+        print(f"CUPEL Overhead Benchmark (trials={report.trials}, warmup={report.warmup})")
+        for wl in report.workloads:
+            print(f"  workload={wl.workload_ms:g}ms | baseline median={wl.baseline.median_ms:.2f}ms")
+            for mode_name, stats in wl.modes.items():
+                print(
+                    f"    - {mode_name:<10}: median={stats.median_ms:.2f}ms | p95={stats.p95_ms:.2f}ms | "
+                    f"delta={stats.delta_ms:+.2f}ms | ratio={stats.overhead_ratio:.2f}x"
+                )
+    return 0
+
+
 _HANDLERS: dict[str, Callable[[argparse.Namespace], int]] = {
     "audit": _cmd_audit,
     "scan-corpus": _cmd_scan_corpus,
@@ -560,6 +633,7 @@ _HANDLERS: dict[str, Callable[[argparse.Namespace], int]] = {
     "validate-spec": _cmd_validate_spec,
     "evaluate": _cmd_evaluate,
     "redteam": _cmd_redteam,
+    "bench-overhead": _cmd_bench_overhead,
 }
 
 
