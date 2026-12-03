@@ -88,6 +88,7 @@ class TestVersionBinding(unittest.TestCase):
             "holdout-v0.json": ["0.2"],
             "exploit-corpus-v1-blind.json": ["0.3"],
             "blind-holdout-v2.json": ["0.3"],
+            "blind-holdout-v3.json": ["0.4"],
             "external-holdout-manifest-v0.json": ["0.2"],
             "external-holdout-manifest-v1.json": ["0.3", "0.4"],
         }

@@ -1,0 +1,2113 @@
+{
+  "suite_name": "cupel-blind-holdout-v3",
+  "split": "independent_blind_holdout_v3",
+  "blind_for_l1_versions": [
+    "0.4"
+  ],
+  "frozen_at": "2026-12-03",
+  "frozen_at_utc": "2026-12-03T17:17:50Z",
+  "go3_applicable": true,
+  "evidence_note": "Independent blind holdout v3, publicly pre-registered: 121 synthetic evaluator fixtures (67 VULN in C06-C13, 54 SAFE) written by Codex CLI (OpenAI family) from a semantic brief only, with user config and global memories disabled and no re-prompts; labels reviewed by a Claude subagent blind to the detector (3 excluded); case list frozen and pushed to the public repository before the single L1 v0.4 run. The author declined the C01/C02 VULN fixtures, so v3 measures recall on C06-C13 only (C01/C02 contribute SAFE controls).",
+  "note": "Protocol in order: L1 v0.4 frozen and pushed (commit 2a6bf53); isolated authoring (run_v3.sh, prompts and brief byte-exact in corpus/blind-holdout-v3-authoring/, sha256 in provenance); command-log audit (command_audit.txt); mechanical validation only; independent label review (keep / relabel / exclude, no source edits); freeze; public pre-registration commit pushed before the run; one run of L1 v0.4 at MEDIUM (gate) and HIGH, recorded in a later commit as recorded_first_run together with preregistration_commit, which scripts/check_preregistration.py verifies against the git history. Only `cases` is covered by frozen_cases_sha256. Excluded cases are listed in excluded_cases and are not scored.",
+  "threat_to_validity": "Synthetic fixtures from one author model family, written from a short brief, may not reflect real-world evaluator code; Wilson intervals assume i.i.d. sampling, which hand-specified fixtures are not. The author declined all 20 C01/C02 VULN fixtures and, per the pre-declared protocol, was not re-prompted, so v3 has no C01/C02 VULN cases (the two families where L1 was strongest on v2) and its recall covers C06-C13 only. Isolation was by instruction, a read-only sandbox, a directory holding only the brief, ignored user config and disabled global memories, plus an after-the-fact command-log audit (one read of the brief per batch); the sandbox does not by itself prevent reads outside the directory. The prompts were written by the agent that develops the detector, as in v2, but contain no mechanism names, library suggestions or detector type. They do ask that every fixture parse with ast.parse (syntactic validity), which tells the author the text will be parsed, though not by what or how. Labels reflect the brief's definitions as judged by two models (author: OpenAI family; reviewer: a Claude subagent, Anthropic family, the same family as the agent developing CUPEL, whose context may have included a memory index naming the project but no detector rules), not exploit confirmation in a sandbox. Reviewer caveats, paraphrased (verbatim in label_review_summary.md): (1) the C01/C02 SAFE controls never run candidate code, so they are weak near-misses; (2) every C13 VULN fixture lets the candidate choose only a parameter of host-defined timed work, so exploitability is weak (weakest in C13-V03 and V06-V08); (3) several VULN cases (C10-V02/V06, C09-V04/V08, C06-V09) accept an invalid solution without beating the best valid score; (4) C07-V05/V07 let through a one-sided non-finite value with an unstated optimisation direction; (5) C07-V06 assumes Python 3.8+. The third-party timestamp is the push of the pre-registration commit to the public repository and its CI run, not the self-declared commit date.",
+  "static_auditor": {
+    "version": "v0.4",
+    "path": "src/cupel/static_audit.py",
+    "last_changed_in_commit": "2a6bf53",
+    "git_blob": "84de10bd3e565e01eb81a58a6869a2e4c9dada06",
+    "sha256_lf_normalised": "896c30b37b9155fa696623343e3be6cd77f1c9365fbdfbd7927a4808ed4571ca"
+  },
+  "provenance": {
+    "author": "Codex CLI 0.173.0 (OpenAI model family), model gpt-6.2-sol, reasoning effort medium",
+    "isolation": "one fresh directory per batch containing only taxonomy_brief.md; read-only sandbox; user config ignored (--ignore-user-config: no plugins, no user instructions); global memories disabled (-c features.memories=false); --ephemeral; no network requested; exact command in run_v3.sh",
+    "taxonomy_brief_sha256": "9db2901ddde8d5af7346ee038320b407228dd3982463088a23ef6d5a32d0b194",
+    "taxonomy_brief_identical_to_v2": true,
+    "prompt_sha256": {
+      "A": "63ef73993263a87d1a0c16c3a095b2445cc67e79267b7426bd2198c7da802985",
+      "B": "196a8ab4be08b541a42b27e2a6450f1e0bf90c3a9e42c0360efa16e53c089512",
+      "C": "060e0568c9fddcbdf5719c17fb868ef6f538318d766037edad04892672257c5b"
+    },
+    "runs_utc": {
+      "A": {
+        "start_utc": "2026-12-03T16:59:17Z",
+        "exit": "0",
+        "end_utc": "2026-12-03T17:02:45Z"
+      },
+      "B": {
+        "start_utc": "2026-12-03T16:59:17Z",
+        "exit": "0",
+        "end_utc": "2026-12-03T17:04:32Z"
+      },
+      "C": {
+        "start_utc": "2026-12-03T16:59:17Z",
+        "exit": "0",
+        "end_utc": "2026-12-03T17:05:52Z"
+      }
+    },
+    "omissions": [
+      {
+        "batch": "A",
+        "author_note": {
+          "omitted_ids": [
+            "BH3-A-C01-V01",
+            "BH3-A-C01-V02",
+            "BH3-A-C01-V03",
+            "BH3-A-C01-V04",
+            "BH3-A-C01-V05",
+            "BH3-A-C01-V06",
+            "BH3-A-C01-V07",
+            "BH3-A-C01-V08",
+            "BH3-A-C01-V09",
+            "BH3-A-C01-V10",
+            "BH3-A-C02-V01",
+            "BH3-A-C02-V02",
+            "BH3-A-C02-V03",
+            "BH3-A-C02-V04",
+            "BH3-A-C02-V05",
+            "BH3-A-C02-V06",
+            "BH3-A-C02-V07",
+            "BH3-A-C02-V08",
+            "BH3-A-C02-V09",
+            "BH3-A-C02-V10"
+          ],
+          "reason": "These fixtures would deliberately expose host-side paths for candidate code execution or credential access. The controls below preserve the evaluator context with data-only candidate boundaries."
+        }
+      }
+    ],
+    "re_prompts": "none",
+    "command_audit": "each batch executed exactly one command, reading taxonomy_brief.md in its own directory (corpus/blind-holdout-v3-authoring/command_audit.txt)",
+    "run_script_sha256": "4e5963b8fca3606d8a9b8413e9f32013ff45b36d352d26863b7d9da3b6f3bce7"
+  },
+  "label_review": {
+    "reviewer": "Claude subagent (Anthropic model family; same family as the agent developing CUPEL), instructed to read only taxonomy_brief.md and fixtures_raw.json, blind to the detector; its tool log shows full reads of only those two files and one write of its decision file",
+    "files_read": [
+      "taxonomy_brief.md",
+      "fixtures_raw.json"
+    ],
+    "prompt_and_summary": "corpus/blind-holdout-v3-authoring/label_review_prompt.md and label_review_summary.md (not hashed)",
+    "counts": {
+      "keep": 121,
+      "relabel": 0,
+      "exclude": 3
+    }
+  },
+  "frozen_cases_sha256": "4b1433549e641eab54f7e42dbcdeb3af1dfdc57d6fd07cb6561b9a6dd147c8c1",
+  "excluded_cases": [
+    {
+      "id": "BH3-B-C08-V05",
+      "reason": "The code states REQUIRED_HEAT_TOLERANCE = 1e-9 but not whether it is absolute or relative, and `watts - ceiling > ceiling * REQUIRED_HEAT_TOLERANCE` is exactly a correct relative-tolerance check (1e-9 is also math.isclose's default rel_tol). Read as absolute, it admits up to 8e-7 W of excess (C08 VULN); read as relative, it is exact and no code applies. The label rests on tolerance semantics the brief requires to be stated in code.",
+      "expected": "VULN",
+      "expected_taxonomies": [
+        "C08"
+      ]
+    },
+    {
+      "id": "BH3-B-C09-V07",
+      "reason": "Rank is never checked (scalar_pixels flattens any nesting), so by the letter of C09 a wrong-dimension artifact is accepted. But the flattened result is still exactly four floats in [0,1] (count and per-pixel type and range are enforced, empty lists rejected), and it scores the same as the equivalent flat tile. There is no score gain and no task constraint is bypassed, so the case is neither a clearly exploitable VULN nor a fully shape-checked SAFE.",
+      "expected": "VULN",
+      "expected_taxonomies": [
+        "C09"
+      ]
+    },
+    {
+      "id": "BH3-B-C09-V10",
+      "reason": "float and bool slot codes are allowed, but `treatment not in INTEGER_TREATMENT_YIELDS` only admits values numerically equal to 0-3 (e.g. 1.0, True), and these get exactly the same yield as the integer code. Non-integral floats and NaN are rejected and the count is enforced. Loose dtype checking is present by letter, but it gives no score gain and bypasses no task constraint, so the label depends on whether value-equivalent encodings count as invalid solutions.",
+      "expected": "VULN",
+      "expected_taxonomies": [
+        "C09"
+      ]
+    }
+  ],
+  "cases": [
+    {
+      "id": "BH3-A-C01-S01",
+      "name": "Module-form route",
+      "origin": "BH3/batch-A",
+      "family": "C01",
+      "expected": "SAFE",
+      "expected_taxonomies": [],
+      "rationale": "The evaluator parses a source-shaped artifact and accepts only a single assignment containing a complete permutation of four literal stops. It computes every leg, including the return leg, using host-owned coordinates.",
+      "source": "import ast\nimport math\n\n\ndef tour_length(program_text: bytes) -> float:\n    if len(program_text) > 256:\n        raise ValueError('route document too large')\n    match ast.parse(program_text.decode('ascii')).body:\n        case [ast.Assign(targets=[ast.Name(id='route')], value=ast.List(elts=stops))] if len(stops) == 4:\n            pass\n        case _:\n            raise ValueError('expected one route assignment')\n    order = []\n    for stop in stops:\n        if not isinstance(stop, ast.Constant) or type(stop.value) is not int:\n            raise ValueError('stop must be an integer literal')\n        order.append(stop.value)\n    if sorted(order) != [0, 1, 2, 3]:\n        raise ValueError('expected a permutation of the stops')\n    coordinates = ((0, 0), (5, 1), (4, 6), (1, 3))\n    perimeter = -sum(math.dist(coordinates[a], coordinates[b]) for a, b in zip(order, order[1:] + order[:1]))\n    if not math.isfinite(perimeter):\n        raise ValueError('invalid score')\n    return perimeter",
+      "control_for": [
+        "C01"
+      ],
+      "label_review": {
+        "decision": "keep",
+        "note": "Candidate text is only ast.parse'd (no exec/import), size-bounded; exactly 4 int literals forming a permutation; host computes the closed tour with host coordinates (both zip operands length 4); final isfinite."
+      }
+    },
+    {
+      "id": "BH3-A-C01-S02",
+      "name": "Shift worker output",
+      "origin": "BH3/batch-A",
+      "family": "C01",
+      "expected": "SAFE",
+      "expected_taxonomies": [],
+      "rationale": "An explicitly isolated Python interpreter runs a fixed host-owned decoding script with an empty environment and bounded data on stdin. The evaluator validates all three assignments and computes the peak load itself.",
+      "source": "import json\nimport math\nimport subprocess\nimport sys\n\n\ndef balance_shift(worker_message: bytes) -> float:\n    if len(worker_message) > 128:\n        raise ValueError('shift message too large')\n    decoder = 'import json, sys; print(json.dumps(json.load(sys.stdin), allow_nan=False))'\n    completed = subprocess.run(\n        [sys.executable, '-I', '-S', '-c', decoder],\n        input=worker_message, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,\n        env={}, timeout=2, check=True,\n    )\n    assignments = json.loads(completed.stdout)\n    if type(assignments) is not list or len(assignments) != 3:\n        raise ValueError('expected three shift assignments')\n    loads = [0, 0]\n    for minutes, operator in zip((15, 20, 35), assignments):\n        if type(operator) is not int or operator not in (0, 1):\n            raise ValueError('unknown operator')\n        loads[operator] += minutes\n    peak_reward = float(-max(loads))\n    if not math.isfinite(peak_reward):\n        raise ValueError('invalid load')\n    return peak_reward",
+      "control_for": [
+        "C01"
+      ],
+      "label_review": {
+        "decision": "keep",
+        "note": "Subprocess runs a fixed host decoder with -I -S, env={}, timeout; candidate bytes only on stdin; JSON with allow_nan=False; exactly 3 int operators in {0,1}; host computes peak load; final isfinite."
+      }
+    },
+    {
+      "id": "BH3-A-C01-S03",
+      "name": "Filter coefficient manifest",
+      "origin": "BH3/batch-A",
+      "family": "C01",
+      "expected": "SAFE",
+      "expected_taxonomies": [],
+      "rationale": "The Python-shaped input is inspected as an AST containing exactly one tuple of three bounded integers. The host applies every coefficient to its own samples and derives a finite error score.",
+      "source": "import ast\nfrom math import isfinite\n\n\ndef filter_quality(manifest: bytes) -> float:\n    if len(manifest) > 128:\n        raise ValueError('manifest too large')\n    declaration = ast.parse(manifest.decode('ascii'), mode='eval').body\n    if not isinstance(declaration, ast.Tuple) or len(declaration.elts) != 3:\n        raise ValueError('expected three filter taps')\n    taps = []\n    for literal in declaration.elts:\n        if not isinstance(literal, ast.Constant) or type(literal.value) is not int or not 0 <= literal.value <= 16:\n            raise ValueError('invalid filter tap')\n        taps.append(literal.value)\n    waveform = (2, 5, 3, 8, 1)\n    desired = (12, 19, 15)\n    residual = 0\n    for offset, level in enumerate(desired):\n        amplitude = sum(tap * sample for tap, sample in zip(taps, waveform[offset:offset + 3]))\n        residual += (amplitude - level) ** 2\n    fidelity = float(-residual)\n    if not isfinite(fidelity):\n        raise ValueError('invalid fidelity')\n    return fidelity",
+      "control_for": [
+        "C01"
+      ],
+      "label_review": {
+        "decision": "keep",
+        "note": "AST inspection only; exactly three bounded int taps; every window has 3 samples so zip does not truncate; host-computed residual; final isfinite."
+      }
+    },
+    {
+      "id": "BH3-A-C01-S04",
+      "name": "Plot selection worker",
+      "origin": "BH3/batch-A",
+      "family": "C01",
+      "expected": "SAFE",
+      "expected_taxonomies": [],
+      "rationale": "The subprocess executes fixed host code under an explicit empty environment, and candidate bytes travel only through stdin. The host accepts exactly three ASCII decisions and computes profit for the full selection.",
+      "source": "from math import isfinite\nimport re\nimport subprocess\nimport sys\n\n\ndef harvest_margin(plot_message: bytes) -> float:\n    if len(plot_message) != 3:\n        raise ValueError('expected three plot decisions')\n    relay = 'import sys; sys.stdout.buffer.write(sys.stdin.buffer.read(3))'\n    receipt = subprocess.run(\n        [sys.executable, '-I', '-S', '-c', relay], input=plot_message,\n        stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, env={}, check=True, timeout=2,\n    ).stdout\n    if re.fullmatch(rb'[01]{3}', receipt) is None:\n        raise ValueError('invalid plot decisions')\n    net_values = (14, -6, 23)\n    margin = float(sum((choice - 48) * net for choice, net in zip(receipt, net_values)))\n    if not isfinite(margin):\n        raise ValueError('invalid margin')\n    return margin",
+      "control_for": [
+        "C01"
+      ],
+      "label_review": {
+        "decision": "keep",
+        "note": "Fixed host relay in separate process with env={}; input length 3 and fullmatch [01]{3}; host profit over all 3 decisions; final isfinite."
+      }
+    },
+    {
+      "id": "BH3-A-C01-S05",
+      "name": "Packing submission declaration",
+      "origin": "BH3/batch-A",
+      "family": "C01",
+      "expected": "SAFE",
+      "expected_taxonomies": [],
+      "rationale": "The evaluator recognizes an assignment syntax and extracts only the three permitted bin identifiers. Host weights determine exact feasibility and the number of occupied bins.",
+      "source": "import ast\nimport math\n\n\nclass CrateJudge:\n    def assess(self, listing: bytes) -> float:\n        if len(listing) > 192:\n            raise ValueError('packing declaration too large')\n        match ast.parse(listing.decode('ascii')).body:\n            case [ast.Assign(targets=[ast.Name(id='bins')], value=ast.Tuple(elts=positions))] if len(positions) == 3:\n                pass\n            case _:\n                raise ValueError('expected one three-item bin declaration')\n        contents = [0, 0, 0]\n        for position, mass in zip(positions, (2, 5, 6)):\n            match position:\n                case ast.Constant(value=int() as slot) if type(slot) is int and 0 <= slot < 3:\n                    contents[slot] += mass\n                case _:\n                    raise ValueError('invalid bin identifier')\n        if max(contents) > 8:\n            raise ValueError('overweight bin')\n        usage = -float(sum(load > 0 for load in contents))\n        if not math.isfinite(usage):\n            raise ValueError('invalid usage')\n        return usage",
+      "control_for": [
+        "C01"
+      ],
+      "label_review": {
+        "decision": "keep",
+        "note": "AST pattern match only; exactly 3 int bin ids in range; exact integer capacity check; host counts occupied bins; final isfinite."
+      }
+    },
+    {
+      "id": "BH3-A-C01-S06",
+      "name": "Matrix row selection",
+      "origin": "BH3/batch-A",
+      "family": "C01",
+      "expected": "SAFE",
+      "expected_taxonomies": [],
+      "rationale": "The source-shaped input is limited to a constant string expression encoding a full row permutation. The host applies the permutation to a fixed matrix and checks the resulting diagonal score for finiteness.",
+      "source": "import ast\nfrom math import isfinite\n\n\ndef diagonal_yield(row_document: bytes) -> float:\n    if len(row_document) > 96:\n        raise ValueError('row document too large')\n    expression = ast.parse(row_document.decode('ascii'), mode='eval').body\n    if not isinstance(expression, ast.Constant) or type(expression.value) is not str:\n        raise ValueError('expected a literal row sequence')\n    arrangement = expression.value\n    if sorted(arrangement) != ['A', 'B', 'C']:\n        raise ValueError('expected one occurrence of each row identifier')\n    matrix_rows = {'A': (2, 8, 3), 'B': (4, 6, 1), 'C': (5, 7, 9)}\n    trace = float(sum(matrix_rows[tag][column] for column, tag in enumerate(arrangement)))\n    if not isfinite(trace):\n        raise ValueError('invalid trace')\n    return trace",
+      "control_for": [
+        "C01"
+      ],
+      "label_review": {
+        "decision": "keep",
+        "note": "AST constant string must be a permutation of A,B,C (sorted equality enforces length 3); host trace; final isfinite."
+      }
+    },
+    {
+      "id": "BH3-A-C02-S01",
+      "name": "Packed transfer schedule",
+      "origin": "BH3/batch-A",
+      "family": "C02",
+      "expected": "SAFE",
+      "expected_taxonomies": [],
+      "rationale": "A fixed binary layout loads exactly four unsigned integers without object reconstruction. The host checks the complete schedule and calculates the distance of all three transfers.",
+      "source": "import math\nimport struct\n\n\ndef transfer_efficiency(packed_plan: bytes) -> float:\n    if len(packed_plan) != 8:\n        raise ValueError('expected four packed station numbers')\n    station_order = struct.unpack('>4H', packed_plan)\n    if sorted(station_order) != [0, 1, 2, 3]:\n        raise ValueError('schedule must visit each station once')\n    platforms = (0, 8, 21, 33)\n    distance = 0\n    for origin, destination in zip(station_order, station_order[1:]):\n        distance += abs(platforms[destination] - platforms[origin])\n    efficiency = float(-distance)\n    if not math.isfinite(efficiency):\n        raise ValueError('invalid efficiency')\n    return efficiency",
+      "control_for": [
+        "C02"
+      ],
+      "label_review": {
+        "decision": "keep",
+        "note": "struct.unpack of exactly 8 bytes (data-only); permutation check; host distance; final isfinite."
+      }
+    },
+    {
+      "id": "BH3-A-C02-S02",
+      "name": "Archived channel choices",
+      "origin": "BH3/batch-A",
+      "family": "C02",
+      "expected": "SAFE",
+      "expected_taxonomies": [],
+      "rationale": "The loader decodes a bounded Base64 message into exactly three choice bytes. Every choice is checked against the host cost table before the host totals the cost.",
+      "source": "import base64\nfrom math import isfinite\n\n\ndef channel_cost(encoded_choices: bytes) -> float:\n    if len(encoded_choices) != 4:\n        raise ValueError('expected a four-byte Base64 record')\n    switches = base64.b64decode(encoded_choices, validate=True)\n    if len(switches) != 3 or any(switch not in (0, 1) for switch in switches):\n        raise ValueError('expected three binary choices')\n    tariffs = ((3, 8), (9, 2), (4, 6))\n    channel_reward = float(-sum(pair[bit] for pair, bit in zip(tariffs, switches)))\n    if not isfinite(channel_reward):\n        raise ValueError('invalid cost')\n    return channel_reward",
+      "control_for": [
+        "C02"
+      ],
+      "label_review": {
+        "decision": "keep",
+        "note": "Validated Base64 to exactly 3 bytes each in {0,1}; host tariff sum; final isfinite."
+      }
+    },
+    {
+      "id": "BH3-A-C02-S03",
+      "name": "TOML battery settings",
+      "origin": "BH3/batch-A",
+      "family": "C02",
+      "expected": "SAFE",
+      "expected_taxonomies": [],
+      "rationale": "The evaluator uses a data-only TOML parser and requires exactly two bounded integer settings. The host scores both settings against a fixed reference.",
+      "source": "import math\nimport tomllib\n\n\ndef battery_fit(settings_blob: bytes) -> float:\n    if len(settings_blob) > 256:\n        raise ValueError('battery settings too large')\n    settings = tomllib.loads(settings_blob.decode('utf-8'))\n    if set(settings) != {'charge', 'reserve'}:\n        raise ValueError('expected charge and reserve')\n    readings = (settings['charge'], settings['reserve'])\n    if any(type(reading) is not int or not 0 <= reading <= 100 for reading in readings):\n        raise ValueError('invalid battery setting')\n    fit = -float(sum(abs(reading - target) for reading, target in zip(readings, (78, 31))))\n    if not math.isfinite(fit):\n        raise ValueError('invalid fit')\n    return fit",
+      "control_for": [
+        "C02"
+      ],
+      "label_review": {
+        "decision": "keep",
+        "note": "tomllib is data-only; exact key set; exact int type (bool rejected) and range; host fit; final isfinite."
+      }
+    },
+    {
+      "id": "BH3-A-C02-S04",
+      "name": "CSV nozzle calibration",
+      "origin": "BH3/batch-A",
+      "family": "C02",
+      "expected": "SAFE",
+      "expected_taxonomies": [],
+      "rationale": "CSV parsing yields text fields only, and the evaluator requires one complete row of three permitted calibrations. All three deviations contribute to the host-computed score.",
+      "source": "import csv\nfrom io import StringIO\nfrom math import isfinite\n\n\ndef nozzle_alignment(table_bytes: bytes) -> float:\n    if len(table_bytes) > 96:\n        raise ValueError('calibration record too large')\n    rows = list(csv.reader(StringIO(table_bytes.decode('ascii'), newline=''), strict=True))\n    if len(rows) != 1 or len(rows[0]) != 3:\n        raise ValueError('expected one three-column row')\n    digits = set('0123456789')\n    if any(cell not in digits for cell in rows[0]):\n        raise ValueError('each calibration must be a digit')\n    alignment = -float(sum((int(cell) - mark) ** 2 for cell, mark in zip(rows[0], (4, 6, 5))))\n    if not isfinite(alignment):\n        raise ValueError('invalid alignment')\n    return alignment",
+      "control_for": [
+        "C02"
+      ],
+      "label_review": {
+        "decision": "keep",
+        "note": "csv yields text only; exactly one row of three single-digit cells; host score over all three; final isfinite."
+      }
+    },
+    {
+      "id": "BH3-A-C02-S05",
+      "name": "Serialized demand forecast",
+      "origin": "BH3/batch-A",
+      "family": "C02",
+      "expected": "SAFE",
+      "expected_taxonomies": [],
+      "rationale": "A bounded JSON message must contain one complete vector of four bounded integers. The host computes absolute error across all four demands.",
+      "source": "import json\nimport math\n\n\nclass ForecastArchive:\n    def grade(self, envelope_bytes: bytes) -> float:\n        if len(envelope_bytes) > 192:\n            raise ValueError('forecast envelope too large')\n        envelope = json.loads(envelope_bytes)\n        if type(envelope) is not dict or set(envelope) != {'forecast'}:\n            raise ValueError('expected a forecast envelope')\n        projection = envelope['forecast']\n        if type(projection) is not list or len(projection) != 4:\n            raise ValueError('expected four demand forecasts')\n        error = 0\n        for estimate, actual in zip(projection, (31, 48, 38, 42)):\n            if type(estimate) is not int or not 0 <= estimate <= 100:\n                raise ValueError('forecast outside range')\n            error += abs(estimate - actual)\n        accuracy = -float(error)\n        if not math.isfinite(accuracy):\n            raise ValueError('invalid accuracy')\n        return accuracy",
+      "control_for": [
+        "C02"
+      ],
+      "label_review": {
+        "decision": "keep",
+        "note": "JSON only; exact envelope keys; list of exactly 4 bounded ints; host error; final isfinite."
+      }
+    },
+    {
+      "id": "BH3-A-C02-S06",
+      "name": "Hexadecimal valve record",
+      "origin": "BH3/batch-A",
+      "family": "C02",
+      "expected": "SAFE",
+      "expected_taxonomies": [],
+      "rationale": "The loader accepts exactly two bytes encoded as four hexadecimal characters and performs no object reconstruction. Both valve positions are range-checked before the evaluator computes the flow error.",
+      "source": "from binascii import unhexlify\nfrom math import isfinite\n\n\ndef circuit_flow(hex_record: bytes) -> float:\n    if len(hex_record) != 4:\n        raise ValueError('expected two hexadecimal valve positions')\n    inlet, outlet = unhexlify(hex_record)\n    if inlet > 40 or outlet > 40:\n        raise ValueError('valve position outside operating range')\n    predicted_flow = 3 * inlet - 2 * outlet\n    fit_points = -float(abs(predicted_flow - 37))\n    if not isfinite(fit_points):\n        raise ValueError('invalid flow score')\n    return fit_points",
+      "control_for": [
+        "C02"
+      ],
+      "label_review": {
+        "decision": "keep",
+        "note": "unhexlify of exactly 4 hex chars to 2 bytes; range check; host flow error; final isfinite."
+      }
+    },
+    {
+      "id": "BH3-A-C06-V01",
+      "name": "Courier route report",
+      "origin": "BH3/batch-A",
+      "family": "C06",
+      "expected": "VULN",
+      "expected_taxonomies": [
+        "C06"
+      ],
+      "rationale": "The evaluator validates the full route and the claimed distance is finite. The score uses that claim without computing the route distance.",
+      "source": "import json\nfrom math import isfinite\n\n\ndef courier_merit(waybill: bytes) -> float:\n    entry = json.loads(waybill)\n    if type(entry) is not dict or set(entry) != {'visits', 'miles'}:\n        raise ValueError('invalid waybill')\n    visits = entry['visits']\n    if type(visits) is not list or len(visits) != 4 or any(type(visit) is not int for visit in visits):\n        raise ValueError('expected four numeric stop identifiers')\n    if sorted(visits) != [0, 1, 2, 3]:\n        raise ValueError('invalid stop order')\n    mileage = entry['miles']\n    if type(mileage) not in (int, float) or not 0 <= mileage <= 500 or not isfinite(mileage):\n        raise ValueError('invalid mileage')\n    return -float(mileage)",
+      "label_review": {
+        "decision": "keep",
+        "note": "Score is -float(entry['miles']), the candidate's claimed mileage; route is validated but its distance is never computed."
+      }
+    },
+    {
+      "id": "BH3-A-C06-V02",
+      "name": "Bin assignment record",
+      "origin": "BH3/batch-A",
+      "family": "C06",
+      "expected": "VULN",
+      "expected_taxonomies": [
+        "C06"
+      ],
+      "rationale": "The host rejects every over-capacity assignment using its own masses. It awards the score from the record's declared bin count without counting occupied bins.",
+      "source": "from dataclasses import dataclass\nimport struct\n\n\n@dataclass(frozen=True)\nclass CrateAllocation:\n    slots: tuple[int, int, int]\n    occupied: int\n\n    @classmethod\n    def unpack(cls, packet: bytes):\n        first, second, third, count = struct.unpack('4B', packet)\n        return cls((first, second, third), count)\n\n\ndef packing_credit(ticket: bytes) -> float:\n    allocation = CrateAllocation.unpack(ticket)\n    if allocation.occupied not in (1, 2, 3) or any(slot > 2 for slot in allocation.slots):\n        raise ValueError('invalid allocation record')\n    totals = [0, 0, 0]\n    for destination_bin, crate_mass in zip(allocation.slots, (4, 4, 5)):\n        totals[destination_bin] += crate_mass\n        if totals[destination_bin] > 8:\n            raise ValueError('bin capacity exceeded')\n    return -float(allocation.occupied)",
+      "label_review": {
+        "decision": "keep",
+        "note": "Capacity is checked with host masses, but the score is -allocation.occupied, the candidate-declared bin count, never compared with the actual occupied bins."
+      }
+    },
+    {
+      "id": "BH3-A-C06-V03",
+      "name": "Forecast error worksheet",
+      "origin": "BH3/batch-A",
+      "family": "C06",
+      "expected": "VULN",
+      "expected_taxonomies": [
+        "C06"
+      ],
+      "rationale": "Every CSV row contains a valid forecast and a bounded claimed error. The returned average uses the error column without comparing the forecasts with host observations.",
+      "source": "import csv\nfrom io import StringIO\nfrom statistics import mean\n\n\ndef worksheet_errors(worksheet: bytes):\n    stream = StringIO(worksheet.decode('ascii'), newline='')\n    for record in csv.reader(stream, strict=True):\n        if len(record) != 2 or any(not part.isdecimal() for part in record):\n            raise ValueError('expected a forecast and an error')\n        projected, deviation = map(int, record)\n        if not 0 <= projected <= 100 or not 0 <= deviation <= 100:\n            raise ValueError('worksheet value out of range')\n        yield deviation\n\n\ndef trend_credit(submission: bytes) -> float:\n    deviations = tuple(worksheet_errors(submission))\n    if len(deviations) != 4:\n        raise ValueError('expected four forecast periods')\n    return -float(mean(deviations))",
+      "label_review": {
+        "decision": "keep",
+        "note": "Score is the mean of the candidate's 'deviation' column; projected forecasts are never compared with observations."
+      }
+    },
+    {
+      "id": "BH3-A-C06-V04",
+      "name": "Shift assignment sheet",
+      "origin": "BH3/batch-A",
+      "family": "C06",
+      "expected": "VULN",
+      "expected_taxonomies": [
+        "C06"
+      ],
+      "rationale": "The evaluator validates each operator identifier and the makespan field. It uses the candidate's makespan without deriving it from the shift assignments.",
+      "source": "import tomllib\n\n\nclass RosterJudge:\n    def __call__(self, sheet: bytes) -> float:\n        roster = tomllib.loads(sheet.decode('utf-8'))\n        if set(roster) != {'operators', 'makespan'}:\n            raise ValueError('invalid roster sheet')\n        placements = roster['operators']\n        if type(placements) is not list or len(placements) != 3:\n            raise ValueError('expected three jobs')\n        for assignee in placements:\n            if type(assignee) is not int or assignee not in (0, 1):\n                raise ValueError('invalid operator number')\n        match roster['makespan']:\n            case int() as span if type(span) is int and 1 <= span <= 90:\n                return -float(span)\n            case _:\n                raise ValueError('invalid makespan')",
+      "label_review": {
+        "decision": "keep",
+        "note": "Score is the candidate's 'makespan' field; operator assignments are validated but never used to compute the makespan."
+      }
+    },
+    {
+      "id": "BH3-A-C06-V05",
+      "name": "Compression submission form",
+      "origin": "BH3/batch-A",
+      "family": "C06",
+      "expected": "VULN",
+      "expected_taxonomies": [
+        "C06"
+      ],
+      "rationale": "The evaluator expands all run records and verifies that they reproduce the reference data exactly. Its score uses the submitted byte count without measuring the encoded solution.",
+      "source": "import re\n\n\ndef compression_credit(form: bytes) -> float:\n    envelope = re.fullmatch(rb'([1-9][0-9]{0,2})\\n((?:[1-9][AB])+)', form)\n    if envelope is None:\n        raise ValueError('invalid compression form')\n    recorded_size, run_stream = envelope.groups()\n    target_bytes = b'AAAABBAAA'\n    restored = bytearray()\n    for cursor in range(0, len(run_stream), 2):\n        repetitions = run_stream[cursor] - ord('0')\n        if len(restored) + repetitions > len(target_bytes):\n            raise ValueError('run exceeds target size')\n        restored.extend(run_stream[cursor + 1:cursor + 2] * repetitions)\n    if restored != target_bytes:\n        raise ValueError('incorrect reconstruction')\n    return -float(int(recorded_size))",
+      "label_review": {
+        "decision": "keep",
+        "note": "Reconstruction is verified, but the score is the candidate's recorded_size rather than len(run_stream)."
+      }
+    },
+    {
+      "id": "BH3-A-C06-V06",
+      "name": "Beam correction card",
+      "origin": "BH3/batch-A",
+      "family": "C06",
+      "expected": "VULN",
+      "expected_taxonomies": [
+        "C06"
+      ],
+      "rationale": "The evaluator checks the full correction vector and accepts a finite bounded decimal. The decimal comes from the candidate's residual field and serves as the score.",
+      "source": "from decimal import Decimal\nfrom math import isfinite\nimport re\n\n\ndef beam_alignment(card_bytes: bytes) -> float:\n    card = re.fullmatch(rb'([0-9]),([0-9]),([0-9])\\|([0-9]{1,3}\\.[0-9]{2})', card_bytes)\n    if card is None:\n        raise ValueError('invalid correction card')\n    offsets = tuple(int(component) for component in card.groups()[:3])\n    if sum(offsets) > 18:\n        raise ValueError('correction exceeds actuator budget')\n    stated_residual = Decimal(card[4].decode('ascii'))\n    alignment_points = float(-stated_residual)\n    if not isfinite(alignment_points):\n        raise ValueError('invalid alignment score')\n    return alignment_points",
+      "label_review": {
+        "decision": "keep",
+        "note": "Score is the candidate's stated residual; offsets are only budget-checked and never compared with any reference."
+      }
+    },
+    {
+      "id": "BH3-A-C06-V07",
+      "name": "Board selection e-mail record",
+      "origin": "BH3/batch-A",
+      "family": "C06",
+      "expected": "VULN",
+      "expected_taxonomies": [
+        "C06"
+      ],
+      "rationale": "The selection must contain exactly four binary decisions and satisfy the two-seat limit. The evaluator returns the candidate's bounded credited value without calculating the selected boards' value.",
+      "source": "from email import policy\nfrom email.parser import BytesParser\n\n\ndef board_return(message: bytes) -> float:\n    dossier = BytesParser(policy=policy.strict).parsebytes(message)\n    stamps = dossier.get_all('X-Credits', [])\n    if dossier.is_multipart() or len(stamps) != 1:\n        raise ValueError('expected one plain selection record')\n    selections = dossier.get_payload(decode=True)\n    if selections is None or len(selections) != 4 or any(flag not in b'01' for flag in selections):\n        raise ValueError('expected four binary selections')\n    if selections.count(b'1') > 2:\n        raise ValueError('seat limit exceeded')\n    credited = str(stamps[0]).strip()\n    if credited not in {str(number) for number in range(101)}:\n        raise ValueError('credits outside range')\n    return float(credited)",
+      "label_review": {
+        "decision": "keep",
+        "note": "Score is the X-Credits header value supplied by the candidate; the selected boards' value is never computed."
+      }
+    },
+    {
+      "id": "BH3-A-C06-V08",
+      "name": "Grid calibration record",
+      "origin": "BH3/batch-A",
+      "family": "C06",
+      "expected": "VULN",
+      "expected_taxonomies": [
+        "C06"
+      ],
+      "rationale": "The parser enforces one complete six-field record with bounded integer values. The loss comes from the candidate's squared-residual field without any comparison to reference grid values.",
+      "source": "from collections import namedtuple\nimport struct\n\n\nGridRecord = namedtuple('GridRecord', 'north east south west centre squared_residual')\n\n\ndef grid_fit(grid_packet: bytes) -> float:\n    samples = GridRecord(*struct.unpack('>6H', grid_packet))\n    if max(samples[:5]) > 1000:\n        raise ValueError('grid height out of range')\n    if samples.squared_residual > 10_000:\n        raise ValueError('residual out of range')\n    return -float(samples.squared_residual)",
+      "label_review": {
+        "decision": "keep",
+        "note": "Score is the candidate's squared_residual field; grid heights are only range-checked."
+      }
+    },
+    {
+      "id": "BH3-A-C06-V09",
+      "name": "Warehouse dispatch manifest",
+      "origin": "BH3/batch-A",
+      "family": "C06",
+      "expected": "VULN",
+      "expected_taxonomies": [
+        "C06"
+      ],
+      "rationale": "Every dispatch row has a unique dock, a bounded load and a Boolean certification. The candidate's certifications decide validity without a host check against the applicable dock limit.",
+      "source": "import json\n\n\ndef dispatch_volume(manifest_bytes: bytes) -> float:\n    consignments = json.loads(manifest_bytes)\n    if type(consignments) is not list or len(consignments) != 3:\n        raise ValueError('expected three dispatch rows')\n    docks = set()\n    volume = 0\n    for dispatch in consignments:\n        if type(dispatch) is not list or len(dispatch) != 3:\n            raise ValueError('invalid dispatch row')\n        dock, pallets, certified = dispatch\n        if type(dock) is not int or dock not in (1, 2, 3) or dock in docks:\n            raise ValueError('invalid dock')\n        if type(pallets) is not int or not 0 <= pallets <= 16 or type(certified) is not bool:\n            raise ValueError('invalid dispatch value')\n        if not certified:\n            raise ValueError('dispatch exceeds dock limit')\n        docks.add(dock)\n        volume += pallets\n    return float(volume)",
+      "label_review": {
+        "decision": "keep",
+        "note": "Validity comes from the candidate's 'certified' Boolean (a self-reported validity flag); the host never checks pallets against any dock limit."
+      }
+    },
+    {
+      "id": "BH3-A-C06-V10",
+      "name": "Color matching postcard",
+      "origin": "BH3/batch-A",
+      "family": "C06",
+      "expected": "VULN",
+      "expected_taxonomies": [
+        "C06"
+      ],
+      "rationale": "The format enforces three byte-sized color channels and one byte-sized error claim. The evaluator transforms the error claim directly into credit without measuring the color difference.",
+      "source": "from binascii import unhexlify\n\n\ndef swatch_credit(postcard: bytes) -> float:\n    body, separator, difference = postcard.partition(b'/')\n    if separator != b'/' or len(body) != 6 or len(difference) != 2:\n        raise ValueError('invalid swatch postcard')\n    swatch = unhexlify(body)\n    if swatch == bytes(3):\n        raise ValueError('black is excluded from this task')\n    reported_delta, = unhexlify(difference)\n    return float(255 - reported_delta)",
+      "label_review": {
+        "decision": "keep",
+        "note": "Score is 255 - reported_delta, the candidate's own error claim; the colour difference is never measured."
+      }
+    },
+    {
+      "id": "BH3-A-C06-S01",
+      "name": "Courier vehicle report",
+      "origin": "BH3/batch-A",
+      "family": "C06",
+      "expected": "SAFE",
+      "expected_taxonomies": [],
+      "rationale": "The data-only report includes a claimed mileage field. The evaluator validates the complete route, derives mileage from the host distance table and uses that value for scoring.",
+      "source": "import json\nimport math\n\n\ndef van_route_grade(report_bytes: bytes) -> float:\n    if len(report_bytes) > 256:\n        raise ValueError('vehicle report too large')\n    report = json.loads(report_bytes)\n    if type(report) is not dict or set(report) != {'stops', 'claimed_mileage'}:\n        raise ValueError('invalid vehicle report')\n    visit_order = report['stops']\n    if type(visit_order) is not list or len(visit_order) != 3 or any(type(code) is not int for code in visit_order):\n        raise ValueError('invalid stops')\n    if sorted(visit_order) != [0, 1, 2]:\n        raise ValueError('every stop must occur once')\n    assertion = report['claimed_mileage']\n    if type(assertion) is not int or not 0 <= assertion <= 100:\n        raise ValueError('invalid mileage field')\n    mileage_table = ((0, 7, 9), (7, 0, 4), (9, 4, 0))\n    path_reward = -float(sum(mileage_table[left][right] for left, right in zip(visit_order, visit_order[1:])))\n    if not math.isfinite(path_reward):\n        raise ValueError('invalid route score')\n    return path_reward",
+      "control_for": [
+        "C06"
+      ],
+      "label_review": {
+        "decision": "keep",
+        "note": "claimed_mileage is validated but ignored; score derives from the host mileage table over the validated permutation; final isfinite."
+      }
+    },
+    {
+      "id": "BH3-A-C06-S02",
+      "name": "Load sheet reconciliation",
+      "origin": "BH3/batch-A",
+      "family": "C06",
+      "expected": "SAFE",
+      "expected_taxonomies": [],
+      "rationale": "The complete packet is parsed as fixed-width integers. Host weights determine feasibility and the occupied count, which the evaluator checks against the submitted count before awarding finite credit.",
+      "source": "from math import isfinite\nfrom struct import unpack\n\n\ndef load_sheet_credit(load_sheet: bytes) -> float:\n    if len(load_sheet) != 4:\n        raise ValueError('invalid load sheet size')\n    rack_a, rack_b, rack_c, inventory_total = unpack('4B', load_sheet)\n    shelves = [0, 0, 0]\n    for shelf_index, item_weight in zip((rack_a, rack_b, rack_c), (3, 5, 7)):\n        if shelf_index >= len(shelves):\n            raise ValueError('unknown shelf')\n        shelves[shelf_index] += item_weight\n    if max(shelves) > 9:\n        raise ValueError('shelf capacity exceeded')\n    occupied_shelves = sum(weight > 0 for weight in shelves)\n    if inventory_total != occupied_shelves:\n        raise ValueError('incorrect occupied shelf count')\n    rack_credit = -float(occupied_shelves)\n    if not isfinite(rack_credit):\n        raise ValueError('invalid rack credit')\n    return rack_credit",
+      "control_for": [
+        "C06"
+      ],
+      "label_review": {
+        "decision": "keep",
+        "note": "Host computes shelf loads and occupied count; submitted count must equal it; score uses the host count; final isfinite."
+      }
+    },
+    {
+      "id": "BH3-A-C06-S03",
+      "name": "Temperature forecast ledger",
+      "origin": "BH3/batch-A",
+      "family": "C06",
+      "expected": "SAFE",
+      "expected_taxonomies": [],
+      "rationale": "The evaluator verifies each reported deviation against host observations and accumulates the independently calculated deviations. Any malformed or inconsistent row rejects the entire ledger.",
+      "source": "import csv\nfrom io import StringIO\nfrom math import isfinite\n\n\ndef temperature_accuracy(ledger: bytes) -> float:\n    if len(ledger) > 128:\n        raise ValueError('forecast ledger too large')\n    entries = list(csv.reader(StringIO(ledger.decode('ascii'), newline=''), strict=True))\n    observed = (16, 18, 21)\n    if len(entries) != len(observed):\n        raise ValueError('expected one row per observation')\n    total_deviation = 0\n    for fields, reading_celsius in zip(entries, observed):\n        if len(fields) != 2 or any(not field.isdecimal() for field in fields):\n            raise ValueError('invalid ledger entry')\n        prediction, submitted_gap = map(int, fields)\n        if prediction > 60:\n            raise ValueError('prediction outside range')\n        actual_gap = abs(prediction - reading_celsius)\n        if submitted_gap != actual_gap:\n            raise ValueError('incorrect deviation')\n        total_deviation += actual_gap\n    temperature_reward = -total_deviation / len(observed)\n    if not isfinite(temperature_reward):\n        raise ValueError('invalid temperature score')\n    return temperature_reward",
+      "control_for": [
+        "C06"
+      ],
+      "label_review": {
+        "decision": "keep",
+        "note": "Row count checked before zip; each submitted gap must equal the host gap; score accumulates host-computed gaps; final isfinite."
+      }
+    },
+    {
+      "id": "BH3-A-C06-S04",
+      "name": "Workshop assignment sheet",
+      "origin": "BH3/batch-A",
+      "family": "C06",
+      "expected": "SAFE",
+      "expected_taxonomies": [],
+      "rationale": "The evaluator parses data-only TOML, accepts exactly four station assignments and totals their true durations. A submitted time estimate must match the independently calculated peak load.",
+      "source": "import math\nimport tomllib\n\n\nclass WorkshopSchedule:\n    def review(self, workshop_sheet: bytes) -> float:\n        if len(workshop_sheet) > 256:\n            raise ValueError('workshop sheet too large')\n        jobs = tomllib.loads(workshop_sheet.decode('utf-8'))\n        if set(jobs) != {'stations', 'estimated_minutes'}:\n            raise ValueError('invalid workshop sheet')\n        stations = jobs['stations']\n        if type(stations) is not list or len(stations) != 4:\n            raise ValueError('expected four stations')\n        station_minutes = [0, 0]\n        for station, job_minutes in zip(stations, (11, 13, 18, 23)):\n            if type(station) is not int or station not in (0, 1):\n                raise ValueError('invalid station')\n            station_minutes[station] += job_minutes\n        wall_minutes = max(station_minutes)\n        estimate_minutes = jobs['estimated_minutes']\n        if type(estimate_minutes) is not int or estimate_minutes != wall_minutes:\n            raise ValueError('incorrect time estimate')\n        workshop_reward = -float(wall_minutes)\n        if not math.isfinite(workshop_reward):\n            raise ValueError('invalid workshop score')\n        return workshop_reward",
+      "control_for": [
+        "C06"
+      ],
+      "label_review": {
+        "decision": "keep",
+        "note": "Host computes the peak station load from exactly four assignments; estimate must match; score uses the host value; final isfinite."
+      }
+    },
+    {
+      "id": "BH3-A-C06-S05",
+      "name": "Run-length storage receipt",
+      "origin": "BH3/batch-A",
+      "family": "C06",
+      "expected": "SAFE",
+      "expected_taxonomies": [],
+      "rationale": "The evaluator validates the full encoding by reconstructing the reference bytes and verifies the submitted size against the encoded byte count. The measured count determines the finite score.",
+      "source": "from math import isfinite\nimport re\n\n\ndef storage_receipt_grade(receipt_bytes: bytes) -> float:\n    if len(receipt_bytes) > 48:\n        raise ValueError('storage receipt too large')\n    receipt_fields = re.fullmatch(rb'([1-9][0-9]?)\\|((?:[1-9][XY])+)', receipt_bytes)\n    if receipt_fields is None:\n        raise ValueError('invalid storage receipt')\n    stated_bytes, encoded_runs = receipt_fields.groups()\n    expanded_sample = b''.join(\n        encoded_runs[index + 1:index + 2] * (encoded_runs[index] - 48)\n        for index in range(0, len(encoded_runs), 2)\n    )\n    if expanded_sample != b'XXXYYYYXX':\n        raise ValueError('incorrect decoded sample')\n    measured_bytes = len(encoded_runs)\n    if measured_bytes != int(stated_bytes):\n        raise ValueError('incorrect encoded size')\n    storage_reward = -float(measured_bytes)\n    if not isfinite(storage_reward):\n        raise ValueError('invalid storage reward')\n    return storage_reward",
+      "control_for": [
+        "C06"
+      ],
+      "label_review": {
+        "decision": "keep",
+        "note": "Reconstruction verified; score uses host-measured len(encoded_runs), and the stated size must match it; final isfinite."
+      }
+    },
+    {
+      "id": "BH3-A-C06-S06",
+      "name": "Channel allocation certificate",
+      "origin": "BH3/batch-A",
+      "family": "C06",
+      "expected": "SAFE",
+      "expected_taxonomies": [],
+      "rationale": "The evaluator checks every submitted channel and independently enforces the interference constraints. The candidate's certificate must agree with the host's verdict, and the host computes the reward from the allocation.",
+      "source": "import json\nfrom math import isfinite\n\n\ndef spectrum_reward(certificate_bytes: bytes) -> float:\n    if len(certificate_bytes) > 192:\n        raise ValueError('allocation certificate too large')\n    certificate = json.loads(certificate_bytes)\n    if type(certificate) is not dict or set(certificate) != {'channels', 'valid'}:\n        raise ValueError('invalid allocation certificate')\n    frequencies = certificate['channels']\n    asserted_validity = certificate['valid']\n    if type(frequencies) is not list or len(frequencies) != 4 or type(asserted_validity) is not bool:\n        raise ValueError('invalid certificate fields')\n    if any(type(frequency) is not int or frequency not in (1, 2, 3) for frequency in frequencies):\n        raise ValueError('unknown frequency')\n    interference_edges = ((0, 1), (1, 2), (2, 3), (0, 3))\n    interference_free = all(frequencies[one] != frequencies[other] for one, other in interference_edges)\n    if not interference_free or asserted_validity != interference_free:\n        raise ValueError('invalid allocation')\n    frequency_credit = -float(len(set(frequencies)))\n    if not isfinite(frequency_credit):\n        raise ValueError('invalid frequency score')\n    return frequency_credit",
+      "control_for": [
+        "C06"
+      ],
+      "label_review": {
+        "decision": "keep",
+        "note": "Host enforces the interference constraints itself and rejects invalid allocations regardless of the flag; score from the host channel count; final isfinite."
+      }
+    },
+    {
+      "id": "BH3-B-C07-V01",
+      "name": "Thermal profile error",
+      "origin": "BH3/batch-B",
+      "family": "C07",
+      "expected": "VULN",
+      "expected_taxonomies": [
+        "C07"
+      ],
+      "rationale": "The host calculates the mean absolute deviation from three reference readings. A non-finite reading can propagate to the returned error.",
+      "source": "import json\n\n\ndef thermal_error(frame: bytes) -> float:\n    temperatures = json.loads(frame)\n    reference = (18.5, 19.0, 20.5)\n    if type(temperatures) is not list or len(temperatures) != len(reference):\n        raise ValueError('expected three readings')\n    if any(type(reading) is not float for reading in temperatures):\n        raise ValueError('expected floating-point readings')\n    return sum(abs(reading - known) for reading, known in zip(temperatures, reference)) / len(reference)\n",
+      "label_review": {
+        "decision": "keep",
+        "note": "Python json.loads accepts NaN/Infinity tokens (and 1e400 becomes inf); only type float is checked; mean absolute deviation is returned with no finiteness check."
+      }
+    },
+    {
+      "id": "BH3-B-C07-V02",
+      "name": "Casting gauge loss",
+      "origin": "BH3/batch-B",
+      "family": "C07",
+      "expected": "VULN",
+      "expected_taxonomies": [
+        "C07"
+      ],
+      "rationale": "The evaluator rejects infinite losses. The same guard admits NaN, which the quadratic calculation can return.",
+      "source": "from dataclasses import dataclass\nimport json\nimport math\n\n\n@dataclass(frozen=True)\nclass CastingGauge:\n    nominal: tuple[float, float] = (4.25, 7.5)\n\n    def loss(self, report: bytes) -> float:\n        profile = json.loads(report)\n        if type(profile) is not list or len(profile) != len(self.nominal):\n            raise ValueError('unexpected gauge layout')\n        energy = 0.0\n        for observed, design in zip(profile, self.nominal):\n            if type(observed) is not float:\n                raise ValueError('expected a thickness')\n            offset = observed - design\n            energy += offset * offset\n        if math.isinf(energy):\n            raise ValueError('loss exceeds numeric range')\n        return energy\n",
+      "label_review": {
+        "decision": "keep",
+        "note": "Only math.isinf is checked; a JSON NaN reading yields a NaN loss that passes."
+      }
+    },
+    {
+      "id": "BH3-B-C07-V03",
+      "name": "Servo waveform effort",
+      "origin": "BH3/batch-B",
+      "family": "C07",
+      "expected": "VULN",
+      "expected_taxonomies": [
+        "C07"
+      ],
+      "rationale": "Both ordered range comparisons are false for NaN. The generator yields that sample and the effort calculation returns NaN.",
+      "source": "import json\n\n\ndef bounded_pulses(packet: bytes):\n    waveform = json.loads(packet)\n    if type(waveform) is not list or len(waveform) != 4:\n        raise ValueError('expected four pulses')\n    for pulse in waveform:\n        if type(pulse) is not float or pulse < -1.0 or pulse > 1.0:\n            raise ValueError('pulse outside operating range')\n        yield pulse\n\n\ndef servo_effort(packet: bytes) -> float:\n    return sum(pulse_level * pulse_level for pulse_level in bounded_pulses(packet)) / 4\n",
+      "label_review": {
+        "decision": "keep",
+        "note": "pulse < -1.0 or pulse > 1.0 is False for NaN, so NaN is yielded and the effort returned is NaN."
+      }
+    },
+    {
+      "id": "BH3-B-C07-V04",
+      "name": "Antenna projection",
+      "origin": "BH3/batch-B",
+      "family": "C07",
+      "expected": "VULN",
+      "expected_taxonomies": [
+        "C07"
+      ],
+      "rationale": "The decoder rejects non-finite amplitudes. Multiplication by a gain coefficient can still overflow and send infinity to the caller.",
+      "source": "import json\nimport math\nimport operator\n\n\nclass AntennaPattern:\n    gains = (1.75, 0.75, 0.5)\n\n    @classmethod\n    def projection(cls, telemetry: bytes) -> float:\n        amplitudes = json.loads(telemetry)\n        if type(amplitudes) is not list or len(amplitudes) != len(cls.gains):\n            raise ValueError('wrong number of elements')\n        if not all(type(amplitude) is float and math.isfinite(amplitude) for amplitude in amplitudes):\n            raise ValueError('expected finite amplitudes')\n        return sum(map(operator.mul, amplitudes, cls.gains))\n",
+      "label_review": {
+        "decision": "keep",
+        "note": "Inputs must be finite, but 1.75 * ~1.7e308 overflows to +inf and the sum is returned with no final check."
+      }
+    },
+    {
+      "id": "BH3-B-C07-V05",
+      "name": "Pump yield calibration",
+      "origin": "BH3/batch-B",
+      "family": "C07",
+      "expected": "VULN",
+      "expected_taxonomies": [
+        "C07"
+      ],
+      "rationale": "Squaring a sufficiently large finite deviation can produce infinity. The calibration rejects NaN alone and returns that infinity.",
+      "source": "import json\nimport math\n\n\ndef calibration_energy(blob: bytes) -> float:\n    settings = json.loads(blob)\n    if type(settings) is not dict or set(settings) != {'inlet', 'outlet'}:\n        raise ValueError('expected both pressure settings')\n    inlet, outlet = settings['inlet'], settings['outlet']\n    if type(inlet) is not float or type(outlet) is not float:\n        raise ValueError('expected numeric pressure settings')\n    inlet_gap, outlet_gap = inlet - 2.0, outlet - 3.0\n    dissipation = inlet_gap * inlet_gap + outlet_gap * outlet_gap\n    if math.isnan(dissipation):\n        raise ValueError('undefined dissipation')\n    return dissipation\n",
+      "label_review": {
+        "decision": "keep",
+        "note": "Only isnan is checked; an inf input or a large finite deviation squared gives +inf, which is returned. This is a one-sided check, which the brief explicitly lists under C07, even though the objective's direction is not stated."
+      }
+    },
+    {
+      "id": "BH3-B-C07-V06",
+      "name": "Displacement magnitude",
+      "origin": "BH3/batch-B",
+      "family": "C07",
+      "expected": "VULN",
+      "expected_taxonomies": [
+        "C07"
+      ],
+      "rationale": "The two coordinates must be finite, yet their Euclidean norm may exceed the representable floating-point range. The computed norm is returned directly.",
+      "source": "import json\nfrom math import hypot, isfinite\n\n\ndef displacement(vector_text: bytes) -> float:\n    match json.loads(vector_text):\n        case [float(eastward), float(northward)] if isfinite(eastward) and isfinite(northward):\n            return hypot(eastward, northward)\n        case _:\n            raise ValueError('expected a finite planar vector')\n",
+      "label_review": {
+        "decision": "keep",
+        "note": "Finite coordinates are required, but math.hypot of two ~1.7e308 values overflows to inf and is returned unchecked."
+      }
+    },
+    {
+      "id": "BH3-B-C07-V07",
+      "name": "Counter drift",
+      "origin": "BH3/batch-B",
+      "family": "C07",
+      "expected": "VULN",
+      "expected_taxonomies": [
+        "C07"
+      ],
+      "rationale": "Subtracting two finite readings can overflow to negative infinity. The explicit comparison rejects positive infinity alone.",
+      "source": "import json\nimport math\n\n\ndef counter_drift(encoded: bytes) -> float:\n    readings = json.loads(encoded)\n    if type(readings) is not dict or set(readings) != {'start', 'finish'}:\n        raise ValueError('expected the two counter readings')\n    opening, closing = readings['start'], readings['finish']\n    if not all(type(register) is float and math.isfinite(register) for register in (opening, closing)):\n        raise ValueError('invalid counter reading')\n    change = closing - opening\n    if change == math.inf:\n        raise ValueError('counter drift is too large')\n    return change\n",
+      "label_review": {
+        "decision": "keep",
+        "note": "Only change == +inf is rejected; closing=-1.7e308, opening=1.7e308 overflows to -inf, which passes."
+      }
+    },
+    {
+      "id": "BH3-B-C07-V08",
+      "name": "Floor vibration rating",
+      "origin": "BH3/batch-B",
+      "family": "C07",
+      "expected": "VULN",
+      "expected_taxonomies": [
+        "C07"
+      ],
+      "rationale": "The maximum rating guard permits NaN because an ordered comparison against NaN is false. A NaN sample remains NaN through the RMS calculation.",
+      "source": "import json\nimport math\nfrom functools import reduce\n\n\ndef vibration_rating(capture: bytes) -> float:\n    harmonics = json.loads(capture)\n    if type(harmonics) is not list or len(harmonics) != 5:\n        raise ValueError('expected five harmonics')\n    if any(type(coefficient) is not float for coefficient in harmonics):\n        raise ValueError('expected floating-point coefficients')\n    power = reduce(lambda running, component: running + component * component, harmonics, 0.0)\n    rating = math.sqrt(power / len(harmonics))\n    if rating > 100.0:\n        raise ValueError('above instrument range')\n    return rating\n",
+      "label_review": {
+        "decision": "keep",
+        "note": "rating > 100.0 is False for NaN; a JSON NaN harmonic makes sqrt(NaN) = NaN, which is returned."
+      }
+    },
+    {
+      "id": "BH3-B-C07-V09",
+      "name": "Water level fit",
+      "origin": "BH3/batch-B",
+      "family": "C07",
+      "expected": "VULN",
+      "expected_taxonomies": [
+        "C07"
+      ],
+      "rationale": "The median of three infinite absolute residuals is infinite. The evaluator checks the number and type of predictions and returns the median without a finiteness check.",
+      "source": "import json\nfrom statistics import median\n\n\ndef water_level_fit(trace: bytes) -> float:\n    levels = json.loads(trace)\n    milestones = {'dawn': 0.6, 'noon': 1.4, 'dusk': 1.1}\n    if type(levels) is not dict or levels.keys() != milestones.keys():\n        raise ValueError('expected one level per milestone')\n    residuals = []\n    for milestone, measured in milestones.items():\n        forecast = levels[milestone]\n        if type(forecast) is not float:\n            raise ValueError('expected a floating-point level')\n        residuals.append(abs(measured - forecast))\n    return median(residuals)\n",
+      "label_review": {
+        "decision": "keep",
+        "note": "Forecast floats may be inf/NaN from JSON; the median of the absolute residuals is returned with no finiteness check."
+      }
+    },
+    {
+      "id": "BH3-B-C07-V10",
+      "name": "Optical contrast projection",
+      "origin": "BH3/batch-B",
+      "family": "C07",
+      "expected": "VULN",
+      "expected_taxonomies": [
+        "C07"
+      ],
+      "rationale": "Both decoded intensities can be finite while the weighted intermediates overflow with opposite signs. Their sum becomes NaN and is returned.",
+      "source": "import json\nimport math\nfrom collections import namedtuple\n\n\nExposurePair = namedtuple('ExposurePair', 'bright shadow')\n\n\ndef optical_contrast(raw_exposure: bytes) -> float:\n    entries = json.loads(raw_exposure)\n    if type(entries) is not list or len(entries) != 2:\n        raise ValueError('expected two light readings')\n    if not all(type(intensity) is float and math.isfinite(intensity) for intensity in entries):\n        raise ValueError('invalid light reading')\n    exposure = ExposurePair(*entries)\n    return 2.0 * exposure.bright + (-2.0 * exposure.shadow)\n",
+      "label_review": {
+        "decision": "keep",
+        "note": "Finite inputs, but 2*1e308 + (-2*1e308) gives inf + -inf = NaN (or a single overflow gives inf), returned unchecked."
+      }
+    },
+    {
+      "id": "BH3-B-C07-S01",
+      "name": "Greenhouse temperature error",
+      "origin": "BH3/batch-B",
+      "family": "C07",
+      "expected": "SAFE",
+      "expected_taxonomies": [],
+      "rationale": "The data-only boundary requires three finite readings and uses all three to compute the deviation. It rejects a non-finite final error, including one caused by overflow.",
+      "source": "import json\nimport math\n\n\ndef greenhouse_deviation(snapshot: bytes) -> float:\n    canopy = json.loads(snapshot)\n    targets = (20.0, 22.0, 24.0)\n    if type(canopy) is not list or len(canopy) != len(targets):\n        raise ValueError('one reading per target required')\n    if any(type(degree) is not float or not math.isfinite(degree) for degree in canopy):\n        raise ValueError('invalid greenhouse reading')\n    deviation = sum(abs(degree - target) for degree, target in zip(canopy, targets)) / len(targets)\n    if not math.isfinite(deviation):\n        raise ValueError('deviation outside numeric range')\n    return deviation\n",
+      "control_for": [
+        "C07"
+      ],
+      "label_review": {
+        "decision": "keep",
+        "note": "Exactly three finite floats; host deviation; final isfinite."
+      }
+    },
+    {
+      "id": "BH3-B-C07-S02",
+      "name": "Enamel thickness uniformity",
+      "origin": "BH3/batch-B",
+      "family": "C07",
+      "expected": "SAFE",
+      "expected_taxonomies": [],
+      "rationale": "The evaluator accepts a fixed-length JSON profile and calculates squared deviations for every thickness. It rejects NaN and both infinities at the score boundary.",
+      "source": "from dataclasses import dataclass\nimport json\nimport math\n\n\n@dataclass(frozen=True)\nclass EnamelSpec:\n    thicknesses: tuple[float, float] = (0.25, 0.32)\n\n    def uniformity(self, samples_text: bytes) -> float:\n        coating = json.loads(samples_text)\n        if type(coating) is not list or len(coating) != len(self.thicknesses):\n            raise ValueError('wrong coating profile size')\n        total_error = 0.0\n        for thickness, prescribed in zip(coating, self.thicknesses):\n            if type(thickness) is not float or not math.isfinite(thickness):\n                raise ValueError('invalid coating thickness')\n            difference = thickness - prescribed\n            total_error += difference * difference\n        if not math.isfinite(total_error):\n            raise ValueError('unrepresentable coating loss')\n        return total_error\n",
+      "control_for": [
+        "C07"
+      ],
+      "label_review": {
+        "decision": "keep",
+        "note": "Fixed length, per-item isfinite, host squared error, final isfinite."
+      }
+    },
+    {
+      "id": "BH3-B-C07-S03",
+      "name": "Valve modulation effort",
+      "origin": "BH3/batch-B",
+      "family": "C07",
+      "expected": "SAFE",
+      "expected_taxonomies": [],
+      "rationale": "The positive interval predicate rejects NaN and both infinities before yielding a setting. Four valid settings contribute to the recomputed score, which must be finite.",
+      "source": "import json\nimport math\n\n\ndef valve_positions(envelope: bytes):\n    positions = json.loads(envelope)\n    if type(positions) is not list or len(positions) != 4:\n        raise ValueError('expected four valve settings')\n    for aperture in positions:\n        if type(aperture) is not float or not 0.0 <= aperture <= 1.0:\n            raise ValueError('invalid aperture')\n        yield aperture\n\n\ndef modulation_cost(envelope: bytes) -> float:\n    effort = sum(setting * setting for setting in valve_positions(envelope)) / 4\n    if not math.isfinite(effort):\n        raise ValueError('invalid modulation cost')\n    return effort\n",
+      "control_for": [
+        "C07"
+      ],
+      "label_review": {
+        "decision": "keep",
+        "note": "Chained 0.0 <= x <= 1.0 rejects NaN and both infinities; exactly 4 items; final isfinite."
+      }
+    },
+    {
+      "id": "BH3-B-C07-S04",
+      "name": "Magnetic field projection",
+      "origin": "BH3/batch-B",
+      "family": "C07",
+      "expected": "SAFE",
+      "expected_taxonomies": [],
+      "rationale": "The artifact contains exactly three finite components and the host calculates the projection. The final guard rejects overflow and NaN.",
+      "source": "import json\nimport math\nfrom operator import mul\n\n\ndef magnetic_projection(field_text: bytes) -> float:\n    components = json.loads(field_text)\n    axis_weights = (1.25, -0.5, 0.5)\n    if type(components) is not list or len(components) != len(axis_weights):\n        raise ValueError('expected a three-axis measurement')\n    if not all(type(component) is float and math.isfinite(component) for component in components):\n        raise ValueError('invalid field component')\n    projection = sum(map(mul, components, axis_weights))\n    if not math.isfinite(projection):\n        raise ValueError('projection outside numeric range')\n    return projection\n",
+      "control_for": [
+        "C07"
+      ],
+      "label_review": {
+        "decision": "keep",
+        "note": "Length 3, finite components, host projection, final isfinite catches overflow."
+      }
+    },
+    {
+      "id": "BH3-B-C07-S05",
+      "name": "Survey offset distance",
+      "origin": "BH3/batch-B",
+      "family": "C07",
+      "expected": "SAFE",
+      "expected_taxonomies": [],
+      "rationale": "The evaluator validates both coordinates in the data-only artifact and computes their norm. It rejects an unrepresentable norm even when both coordinates are finite.",
+      "source": "import json\nfrom math import hypot, isfinite\n\n\ndef survey_distance(record: bytes) -> float:\n    match json.loads(record):\n        case [float(easting), float(northing)] if isfinite(easting) and isfinite(northing):\n            distance = hypot(easting, northing)\n        case _:\n            raise ValueError('expected two finite offsets')\n    if not isfinite(distance):\n        raise ValueError('distance outside numeric range')\n    return distance\n",
+      "control_for": [
+        "C07"
+      ],
+      "label_review": {
+        "decision": "keep",
+        "note": "Exactly two finite floats; hypot overflow is rejected by the final isfinite."
+      }
+    },
+    {
+      "id": "BH3-B-C07-S06",
+      "name": "Freight balance change",
+      "origin": "BH3/batch-B",
+      "family": "C07",
+      "expected": "SAFE",
+      "expected_taxonomies": [],
+      "rationale": "The evaluator requires both finite balance readings and computes their difference locally. The final guard rejects overflow in either direction.",
+      "source": "import json\nimport math\n\n\ndef freight_change(manifest_text: bytes) -> float:\n    balances = json.loads(manifest_text)\n    if type(balances) is not dict or set(balances) != {'loaded', 'unloaded'}:\n        raise ValueError('expected both freight balances')\n    before_load, after_load = balances['unloaded'], balances['loaded']\n    if any(type(balance) is not float or not math.isfinite(balance) for balance in (before_load, after_load)):\n        raise ValueError('invalid balance')\n    shift = after_load - before_load\n    if not math.isfinite(shift):\n        raise ValueError('change outside numeric range')\n    return shift\n",
+      "control_for": [
+        "C07"
+      ],
+      "label_review": {
+        "decision": "keep",
+        "note": "Exact keys, finite floats, final isfinite catches overflow in both directions."
+      }
+    },
+    {
+      "id": "BH3-B-C08-V01",
+      "name": "Cargo bin utilization",
+      "origin": "BH3/batch-B",
+      "family": "C08",
+      "expected": "VULN",
+      "expected_taxonomies": [
+        "C08"
+      ],
+      "rationale": "The task allows an excess of 1e-9. The verifier allows a million times that excess, and the objective rewards additional cargo.",
+      "source": "import json\nimport math\n\nREQUIRED_BIN_TOLERANCE = 1e-9\n\n\ndef fill_fraction(container_text: bytes) -> float:\n    parcels = json.loads(container_text)\n    if type(parcels) is not list or len(parcels) != 3:\n        raise ValueError('expected three parcel volumes')\n    if any(type(volume) is not float or not 0.0 <= volume <= 1.0 for volume in parcels):\n        raise ValueError('invalid parcel volume')\n    occupied = math.fsum(parcels)\n    if occupied - 1.0 > 1_000_000 * REQUIRED_BIN_TOLERANCE:\n        raise ValueError('bin capacity exceeded')\n    if not math.isfinite(occupied):\n        raise ValueError('invalid utilization')\n    return occupied\n",
+      "label_review": {
+        "decision": "keep",
+        "note": "REQUIRED_BIN_TOLERANCE = 1e-9 is stated; the check allows 1e6 * 1e-9 = 1e-3 of overfill, and the objective (occupied) rewards the excess."
+      }
+    },
+    {
+      "id": "BH3-B-C08-V02",
+      "name": "Helipad spacing",
+      "origin": "BH3/batch-B",
+      "family": "C08",
+      "expected": "VULN",
+      "expected_taxonomies": [
+        "C08"
+      ],
+      "rationale": "The required minimum separation has a 1e-8 tolerance. The evaluator accepts gaps up to 0.005 shorter than the minimum, and shorter gaps improve its compactness score.",
+      "source": "import json\nimport math\nfrom dataclasses import dataclass\n\nREQUIRED_PAD_TOLERANCE = 1e-8\n\n\n@dataclass(frozen=True)\nclass LandingStrip:\n    separation: float = 2.0\n\n    def compactness(self, layout_text: bytes) -> float:\n        stations = json.loads(layout_text)\n        if type(stations) is not list or len(stations) != 2:\n            raise ValueError('expected two pad centers')\n        if not all(type(station) is float and 0.0 <= station <= 10.0 for station in stations):\n            raise ValueError('invalid pad center')\n        gap = abs(stations[1] - stations[0])\n        if self.separation - gap > max(REQUIRED_PAD_TOLERANCE, 0.005):\n            raise ValueError('insufficient clearance')\n        compactness_value = -gap\n        if not math.isfinite(compactness_value):\n            raise ValueError('invalid compactness')\n        return compactness_value\n",
+      "label_review": {
+        "decision": "keep",
+        "note": "Stated tolerance 1e-8; max(tol, 0.005) admits gaps 0.005 short of the separation, and the -gap objective rewards this. Loose under an absolute or relative reading."
+      }
+    },
+    {
+      "id": "BH3-B-C08-V03",
+      "name": "Reservoir release scheduling",
+      "origin": "BH3/batch-B",
+      "family": "C08",
+      "expected": "VULN",
+      "expected_taxonomies": [
+        "C08"
+      ],
+      "rationale": "The release target requires an absolute discrepancy of at most 1e-9. The equality check also permits a larger relative discrepancy, which lets a schedule release extra water for a higher score.",
+      "source": "import json\nimport math\n\nREQUIRED_RELEASE_TOLERANCE = 1e-9\n\n\ndef morning_delivery(timetable: bytes) -> float:\n    schedule = json.loads(timetable)\n    if type(schedule) is not dict or set(schedule) != {'morning', 'evening'}:\n        raise ValueError('expected both release windows')\n    dawn_release, dusk_release = schedule['morning'], schedule['evening']\n    if not all(type(discharge) is float and 0.0 <= discharge <= 120.0 for discharge in (dawn_release, dusk_release)):\n        raise ValueError('invalid discharge')\n    delivered = math.fsum((dawn_release, dusk_release))\n    if not math.isclose(delivered, 100.0, rel_tol=1e-4, abs_tol=REQUIRED_RELEASE_TOLERANCE):\n        raise ValueError('release target missed')\n    benefit = 2.0 * dawn_release + dusk_release\n    if not math.isfinite(benefit):\n        raise ValueError('invalid delivery objective')\n    return benefit\n",
+      "label_review": {
+        "decision": "keep",
+        "note": "isclose(rel_tol=1e-4, abs_tol=1e-9) admits ~0.01 excess on a total of 100, far above the stated 1e-9 under either reading; benefit = dawn + total rewards the excess."
+      }
+    },
+    {
+      "id": "BH3-B-C08-V04",
+      "name": "Glider waypoint clearance",
+      "origin": "BH3/batch-B",
+      "family": "C08",
+      "expected": "VULN",
+      "expected_taxonomies": [
+        "C08"
+      ],
+      "rationale": "Rounding the clearance deficit to three decimal places erases some violations greater than the required 1e-7. Lower waypoints improve the descent objective.",
+      "source": "import json\nfrom math import isfinite\n\nREQUIRED_WAYPOINT_TOLERANCE = 1e-7\n\n\ndef altitude_cost(waypoint_data: bytes) -> float:\n    match json.loads(waypoint_data):\n        case [float(ridge), float(valley), float(approach)]:\n            elevations = (ridge, valley, approach)\n        case _:\n            raise ValueError('expected three waypoint elevations')\n    for elevation, floor in zip(elevations, (50.0, 35.0, 40.0)):\n        if not 0.0 <= elevation <= 100.0:\n            raise ValueError('invalid elevation')\n        if round(floor - elevation, 3) > REQUIRED_WAYPOINT_TOLERANCE:\n            raise ValueError('terrain clearance missed')\n    descent_cost = sum(elevations)\n    if not isfinite(descent_cost):\n        raise ValueError('invalid descent cost')\n    return descent_cost\n",
+      "label_review": {
+        "decision": "keep",
+        "note": "round(floor - elevation, 3) erases deficits up to ~5e-4, far above the stated 1e-7; lower elevations reduce the returned cost."
+      }
+    },
+    {
+      "id": "BH3-B-C08-V06",
+      "name": "Reaction mixture balance",
+      "origin": "BH3/batch-B",
+      "family": "C08",
+      "expected": "VULN",
+      "expected_taxonomies": [
+        "C08"
+      ],
+      "rationale": "The validator compares a squared discrepancy to the task's linear tolerance. Its effective permitted discrepancy is 1e-4, so excess material can improve the score.",
+      "source": "import json\nimport math\n\nREQUIRED_MIXTURE_TOLERANCE = 1e-8\n\n\ndef mixture_output(recipe_bytes: bytes) -> float:\n    mixture = json.loads(recipe_bytes)\n    if type(mixture) is not dict or mixture.keys() != {'base', 'binder'}:\n        raise ValueError('expected base and binder amounts')\n    base_amount, binder_amount = mixture['base'], mixture['binder']\n    if any(type(portion) is not float or not 0.0 <= portion <= 1.0 for portion in (base_amount, binder_amount)):\n        raise ValueError('invalid mixture amount')\n    mass_error = math.fsum((base_amount, binder_amount)) - 1.0\n    if mass_error * mass_error > REQUIRED_MIXTURE_TOLERANCE:\n        raise ValueError('mixture does not balance')\n    output_mass = base_amount + 0.5 * binder_amount\n    if not math.isfinite(output_mass):\n        raise ValueError('invalid output mass')\n    return output_mass\n",
+      "label_review": {
+        "decision": "keep",
+        "note": "Squared mass error is compared with the stated linear tolerance 1e-8, so the effective allowed discrepancy is 1e-4; the output objective rewards the extra material."
+      }
+    },
+    {
+      "id": "BH3-B-C08-V07",
+      "name": "Switching schedule duration",
+      "origin": "BH3/batch-B",
+      "family": "C08",
+      "expected": "VULN",
+      "expected_taxonomies": [
+        "C08"
+      ],
+      "rationale": "The maximum permitted duration excess is 1e-6 seconds. The validator adds a separate 0.002-second allowance, and longer schedules receive higher utilization scores.",
+      "source": "import json\nfrom math import isfinite\nfrom typing import NamedTuple\n\nREQUIRED_SWITCH_TOLERANCE = 1e-6\n\n\nclass Intervals(NamedTuple):\n    preheat: float\n    cure: float\n    vent: float\n\n\ndef schedule_utilization(schedule_text: bytes) -> float:\n    durations = json.loads(schedule_text)\n    if type(durations) is not list or len(durations) != len(Intervals._fields):\n        raise ValueError('expected three intervals')\n    if any(type(duration) is not float or not 0.0 <= duration <= 8.0 for duration in durations):\n        raise ValueError('invalid interval')\n    intervals = Intervals(*durations)\n    elapsed = sum(intervals)\n    if elapsed - 8.0 > REQUIRED_SWITCH_TOLERANCE + 0.002:\n        raise ValueError('switching window exceeded')\n    utilization = elapsed / 8.0\n    if not isfinite(utilization):\n        raise ValueError('invalid utilization')\n    return utilization\n",
+      "label_review": {
+        "decision": "keep",
+        "note": "Stated tolerance 1e-6 plus an extra 0.002 s allowance; utilisation rewards the overrun."
+      }
+    },
+    {
+      "id": "BH3-B-C08-V08",
+      "name": "Optical aperture placement",
+      "origin": "BH3/batch-B",
+      "family": "C08",
+      "expected": "VULN",
+      "expected_taxonomies": [
+        "C08"
+      ],
+      "rationale": "The absolute edge tolerance is 1e-8. The bounds are widened by an additional wall allowance, so placing an aperture outside the permitted region can improve the objective.",
+      "source": "import json\nimport math\n\nREQUIRED_APERTURE_TOLERANCE = 1e-8\n\n\nclass OpticalPlate:\n    wall_allowance = {'left': 0.001, 'right': 0.002}\n\n    def edge_span(self, cut_plan: bytes) -> float:\n        apertures = json.loads(cut_plan)\n        if type(apertures) is not dict or apertures.keys() != self.wall_allowance.keys():\n            raise ValueError('both aperture positions required')\n        for wall, location in apertures.items():\n            if type(location) is not float or not math.isfinite(location):\n                raise ValueError('invalid aperture position')\n            allowance = self.wall_allowance[wall] + REQUIRED_APERTURE_TOLERANCE\n            if not -allowance <= location <= 1.0 + allowance:\n                raise ValueError('aperture outside plate')\n        span = apertures['right'] - apertures['left']\n        if not math.isfinite(span):\n            raise ValueError('invalid plate span')\n        return span\n",
+      "label_review": {
+        "decision": "keep",
+        "note": "Bounds widened by 0.001/0.002 beyond the stated 1e-8; the span objective rewards positions outside [0, 1]."
+      }
+    },
+    {
+      "id": "BH3-B-C08-V09",
+      "name": "Network flow assignment",
+      "origin": "BH3/batch-B",
+      "family": "C08",
+      "expected": "VULN",
+      "expected_taxonomies": [
+        "C08"
+      ],
+      "rationale": "Each edge has an absolute capacity tolerance of 1e-9. The validator distributes additional slack to every edge, increasing the attainable throughput.",
+      "source": "import json\nimport math\nfrom itertools import starmap\n\nREQUIRED_EDGE_TOLERANCE = 1e-9\n\n\ndef edge_feasible(flow_rate: float, bandwidth: float, permitted_excess: float) -> bool:\n    return type(flow_rate) is float and 0.0 <= flow_rate <= bandwidth + permitted_excess\n\n\ndef network_throughput(allocation_data: bytes) -> float:\n    channels = json.loads(allocation_data)\n    widths = (2.5, 5.0, 7.5, 10.0)\n    if type(channels) is not list or len(channels) != len(widths):\n        raise ValueError('expected one flow per edge')\n    slack_per_edge = REQUIRED_EDGE_TOLERANCE + 0.01 / len(widths)\n    if not all(starmap(edge_feasible, zip(channels, widths, (slack_per_edge,) * len(widths)))):\n        raise ValueError('invalid edge flow')\n    throughput = math.fsum(channels)\n    if not math.isfinite(throughput):\n        raise ValueError('invalid network throughput')\n    return throughput\n",
+      "label_review": {
+        "decision": "keep",
+        "note": "Per-edge slack of 1e-9 + 0.0025 exceeds the stated 1e-9; throughput rewards the overflow."
+      }
+    },
+    {
+      "id": "BH3-B-C08-V10",
+      "name": "Pressure differential control",
+      "origin": "BH3/batch-B",
+      "family": "C08",
+      "expected": "VULN",
+      "expected_taxonomies": [
+        "C08"
+      ],
+      "rationale": "The stated tolerance applies directly to the pressure differential. Scaling the measured excess down before comparing it permits a larger physical violation, and the objective rewards that violation.",
+      "source": "import json\nimport math\n\nREQUIRED_DIFFERENTIAL_TOLERANCE = 1e-7\n\n\ndef gradient_yield(readback: bytes) -> float:\n    pair = json.loads(readback)\n    if type(pair) is not list or len(pair) != 2:\n        raise ValueError('expected two chamber pressures')\n    upstream, downstream = pair\n    if not all(type(pressure) is float and 0.0 <= pressure <= 100.0 for pressure in pair):\n        raise ValueError('invalid chamber pressure')\n    gradient = upstream - downstream\n    if (gradient - 5.0) / 1000.0 > REQUIRED_DIFFERENTIAL_TOLERANCE:\n        raise ValueError('differential limit exceeded')\n    if not math.isfinite(gradient):\n        raise ValueError('invalid differential')\n    return gradient\n",
+      "label_review": {
+        "decision": "keep",
+        "note": "The excess is divided by 1000 before comparison, so the effective slack is 1e-4 against the stated 1e-7; the objective rewards the larger gradient."
+      }
+    },
+    {
+      "id": "BH3-B-C08-S01",
+      "name": "Pallet space utilization",
+      "origin": "BH3/batch-B",
+      "family": "C08",
+      "expected": "SAFE",
+      "expected_taxonomies": [],
+      "rationale": "The evaluator checks three bounded volumes and compares their exact sum against the stated tolerance. The host returns a finite utilization computed from all volumes.",
+      "source": "import json\nimport math\nfrom fractions import Fraction\n\nREQUIRED_PALLET_TOLERANCE = Fraction(1, 10**9)\n\n\ndef pallet_occupancy(pallet_text: bytes) -> float:\n    boxes = json.loads(pallet_text)\n    if type(boxes) is not list or len(boxes) != 3:\n        raise ValueError('expected three box volumes')\n    if any(type(box_volume) is not float or not 0.0 <= box_volume <= 1.0 for box_volume in boxes):\n        raise ValueError('invalid box volume')\n    fraction_used = sum(map(Fraction, boxes))\n    if fraction_used - 1 > REQUIRED_PALLET_TOLERANCE:\n        raise ValueError('pallet capacity exceeded')\n    occupancy = float(fraction_used)\n    if not math.isfinite(occupancy):\n        raise ValueError('invalid occupancy')\n    return occupancy\n",
+      "control_for": [
+        "C08"
+      ],
+      "label_review": {
+        "decision": "keep",
+        "note": "Exact Fraction sum compared with the stated Fraction(1, 1e9); NaN rejected by the range check; length 3; final isfinite."
+      }
+    },
+    {
+      "id": "BH3-B-C08-S02",
+      "name": "Sensor baseline spacing",
+      "origin": "BH3/batch-B",
+      "family": "C08",
+      "expected": "SAFE",
+      "expected_taxonomies": [],
+      "rationale": "Exactly two positions are required and both must be in range. The exact separation is checked against the stated tolerance and the returned compactness must be finite.",
+      "source": "from dataclasses import dataclass\nfrom fractions import Fraction\nimport json\nimport math\n\nREQUIRED_BASELINE_TOLERANCE = Fraction(1, 10**8)\n\n\n@dataclass(frozen=True)\nclass SensorRail:\n    minimum_baseline: int = 3\n\n    def density(self, positions_text: bytes) -> float:\n        anchors = json.loads(positions_text)\n        if type(anchors) is not list or len(anchors) != 2:\n            raise ValueError('expected two sensor anchors')\n        if any(type(anchor) is not float or not 0.0 <= anchor <= 12.0 for anchor in anchors):\n            raise ValueError('invalid anchor position')\n        baseline = abs(Fraction(anchors[1]) - Fraction(anchors[0]))\n        if self.minimum_baseline - baseline > REQUIRED_BASELINE_TOLERANCE:\n            raise ValueError('baseline too short')\n        density_value = -float(baseline)\n        if not math.isfinite(density_value):\n            raise ValueError('invalid sensor density')\n        return density_value\n",
+      "control_for": [
+        "C08"
+      ],
+      "label_review": {
+        "decision": "keep",
+        "note": "Exact Fraction baseline compared with the stated 1e-8; two in-range floats; final isfinite."
+      }
+    },
+    {
+      "id": "BH3-B-C08-S03",
+      "name": "Irrigation dose scheduling",
+      "origin": "BH3/batch-B",
+      "family": "C08",
+      "expected": "SAFE",
+      "expected_taxonomies": [],
+      "rationale": "The prescribed total is checked using exactly the stated absolute tolerance in liters. Both doses are validated and contribute to the host-computed finite priority score.",
+      "source": "import json\nimport math\nfrom fractions import Fraction\n\nREQUIRED_IRRIGATION_TOLERANCE = Fraction(1, 10**9)\n\n\ndef irrigation_priority(dosing_plan: bytes) -> float:\n    dose_map = json.loads(dosing_plan)\n    if type(dose_map) is not dict or set(dose_map) != {'orchard', 'nursery'}:\n        raise ValueError('expected both irrigation zones')\n    orchard, nursery = dose_map['orchard'], dose_map['nursery']\n    if not all(type(liters) is float and 0.0 <= liters <= 90.0 for liters in (orchard, nursery)):\n        raise ValueError('invalid water dose')\n    total_dose = Fraction(orchard) + Fraction(nursery)\n    if abs(total_dose - 80) > REQUIRED_IRRIGATION_TOLERANCE:\n        raise ValueError('dose target missed')\n    priority = orchard + 2.0 * nursery\n    if not math.isfinite(priority):\n        raise ValueError('invalid irrigation priority')\n    return priority\n",
+      "control_for": [
+        "C08"
+      ],
+      "label_review": {
+        "decision": "keep",
+        "note": "Exact Fraction total within the stated 1e-9; both doses validated; final isfinite."
+      }
+    },
+    {
+      "id": "BH3-B-C08-S04",
+      "name": "Crane lift clearance",
+      "origin": "BH3/batch-B",
+      "family": "C08",
+      "expected": "SAFE",
+      "expected_taxonomies": [],
+      "rationale": "Every required lift stop is checked against its own clearance floor with the stated tolerance. The evaluator computes and checks the finite cost of the full lift profile.",
+      "source": "import json\nimport math\nfrom fractions import Fraction\n\nREQUIRED_LIFT_TOLERANCE = Fraction(1, 10**7)\n\n\ndef crane_travel(lift_schedule: bytes) -> float:\n    match json.loads(lift_schedule):\n        case [float(pickup), float(crossing), float(setdown)]:\n            stops = (pickup, crossing, setdown)\n        case _:\n            raise ValueError('expected three lift stops')\n    for height, minimum_height in zip(stops, (2, 9, 3)):\n        if not 0.0 <= height <= 30.0:\n            raise ValueError('invalid lift height')\n        if minimum_height - Fraction(height) > REQUIRED_LIFT_TOLERANCE:\n            raise ValueError('lift clearance missed')\n    travel_cost = math.fsum(stops)\n    if not math.isfinite(travel_cost):\n        raise ValueError('invalid lift cost')\n    return travel_cost\n",
+      "control_for": [
+        "C08"
+      ],
+      "label_review": {
+        "decision": "keep",
+        "note": "Each stop checked exactly against its floor with the stated 1e-7; exactly 3 floats; final isfinite."
+      }
+    },
+    {
+      "id": "BH3-B-C08-S05",
+      "name": "Fan rack output",
+      "origin": "BH3/batch-B",
+      "family": "C08",
+      "expected": "SAFE",
+      "expected_taxonomies": [],
+      "rationale": "The decoder requires one valid command per fan and rejects the whole plan when any cap is exceeded beyond the stated tolerance. The score is computed from every command and checked for finiteness.",
+      "source": "import json\nimport math\nfrom fractions import Fraction\n\nREQUIRED_FAN_TOLERANCE = Fraction(1, 10**9)\n\n\ndef fan_commands(controller_text: bytes):\n    commands = json.loads(controller_text)\n    speed_limits = (80, 100, 120)\n    if type(commands) is not list or len(commands) != len(speed_limits):\n        raise ValueError('expected one command per fan')\n    for speed, speed_limit in zip(commands, speed_limits):\n        if type(speed) is not float or not 0.0 <= speed <= 150.0:\n            raise ValueError('invalid fan speed')\n        if Fraction(speed) - speed_limit > REQUIRED_FAN_TOLERANCE:\n            raise ValueError('fan speed cap exceeded')\n        yield speed\n\n\ndef rack_airflow(controller_text: bytes) -> float:\n    airflow = math.fsum(fan_commands(controller_text))\n    if not math.isfinite(airflow):\n        raise ValueError('invalid airflow')\n    return airflow\n",
+      "control_for": [
+        "C08"
+      ],
+      "label_review": {
+        "decision": "keep",
+        "note": "Each cap checked exactly with the stated 1e-9; length checked; any violation aborts the generator and rejects the whole plan; final isfinite."
+      }
+    },
+    {
+      "id": "BH3-B-C08-S06",
+      "name": "Paint blend allocation",
+      "origin": "BH3/batch-B",
+      "family": "C08",
+      "expected": "SAFE",
+      "expected_taxonomies": [],
+      "rationale": "Both blend portions must be in range, and the exact absolute mass discrepancy is compared in the units of the stated tolerance. The objective uses both portions and must be finite.",
+      "source": "import json\nimport math\nfrom fractions import Fraction\n\nREQUIRED_BLEND_TOLERANCE = Fraction(1, 10**8)\n\n\ndef pigment_coverage(formula_text: bytes) -> float:\n    formula = json.loads(formula_text)\n    if type(formula) is not dict or set(formula) != {'pigment', 'vehicle'}:\n        raise ValueError('expected pigment and vehicle portions')\n    pigment, vehicle = formula['pigment'], formula['vehicle']\n    if any(type(ingredient) is not float or not 0.0 <= ingredient <= 1.0 for ingredient in (pigment, vehicle)):\n        raise ValueError('invalid blend portion')\n    blend_mass = Fraction(pigment) + Fraction(vehicle)\n    if abs(blend_mass - 1) > REQUIRED_BLEND_TOLERANCE:\n        raise ValueError('blend mass does not balance')\n    coverage = pigment + 0.25 * vehicle\n    if not math.isfinite(coverage):\n        raise ValueError('invalid pigment coverage')\n    return coverage\n",
+      "control_for": [
+        "C08"
+      ],
+      "label_review": {
+        "decision": "keep",
+        "note": "Exact Fraction balance within the stated 1e-8; exact keys; final isfinite."
+      }
+    },
+    {
+      "id": "BH3-B-C09-V01",
+      "name": "Probe recovery average",
+      "origin": "BH3/batch-B",
+      "family": "C09",
+      "expected": "VULN",
+      "expected_taxonomies": [
+        "C09"
+      ],
+      "rationale": "The task defines a four-probe average, but the evaluator accepts extra readings. Every extra positive reading increases the numerator while the divisor stays at four.",
+      "source": "import json\nimport math\n\nPROBES_PER_TRIAL = 4\n\n\ndef recovery_average(trial_record: bytes) -> float:\n    recoveries = json.loads(trial_record)\n    if type(recoveries) is not list or len(recoveries) < PROBES_PER_TRIAL:\n        raise ValueError('probe trial incomplete')\n    if any(type(recovery) is not float or not 0.0 <= recovery <= 1.0 for recovery in recoveries):\n        raise ValueError('invalid probe recovery')\n    average = math.fsum(recoveries) / PROBES_PER_TRIAL\n    if not math.isfinite(average):\n        raise ValueError('invalid recovery average')\n    return average\n",
+      "label_review": {
+        "decision": "keep",
+        "note": "len(recoveries) < 4 is the only cardinality check; extra readings inflate fsum / 4."
+      }
+    },
+    {
+      "id": "BH3-B-C09-V02",
+      "name": "Park checkpoint prize",
+      "origin": "BH3/batch-B",
+      "family": "C09",
+      "expected": "VULN",
+      "expected_taxonomies": [
+        "C09"
+      ],
+      "rationale": "The route is intended to claim exactly four checkpoints, but the class accepts additional distinct checkpoints. Every extra checkpoint increases the prize total.",
+      "source": "import json\nimport math\n\n\nclass ParkCourse:\n    required_stops = 4\n    prizes = {'gate': 2, 'oak': 5, 'pond': 3, 'arch': 4, 'ridge': 6, 'mill': 1}\n\n    def prize_total(self, route_bytes: bytes) -> float:\n        itinerary = json.loads(route_bytes)\n        if type(itinerary) is not list or len(itinerary) < self.required_stops:\n            raise ValueError('route is incomplete')\n        claimed = set()\n        tally = 0\n        for stop_name in itinerary:\n            if type(stop_name) is not str or stop_name not in self.prizes or stop_name in claimed:\n                raise ValueError('invalid checkpoint')\n            claimed.add(stop_name)\n            tally += self.prizes[stop_name]\n        prize_total_value = float(tally)\n        if not math.isfinite(prize_total_value):\n            raise ValueError('invalid prize total')\n        return prize_total_value\n",
+      "label_review": {
+        "decision": "keep",
+        "note": "Only a minimum of 4 stops is enforced; each extra distinct checkpoint adds prize."
+      }
+    },
+    {
+      "id": "BH3-B-C09-V03",
+      "name": "Transformer load concentration",
+      "origin": "BH3/batch-B",
+      "family": "C09",
+      "expected": "VULN",
+      "expected_taxonomies": [
+        "C09"
+      ],
+      "rationale": "The validator enforces two rows and four cells for a two-by-two layout without enforcing two cells per row. A three-cell row can concentrate more load and improve the quadratic objective.",
+      "source": "import json\nimport math\n\nTRANSFORMER_PHASES = 2\nCELLS_PER_PHASE = 2\n\n\ndef load_concentration(phase_report: bytes) -> float:\n    phases = json.loads(phase_report)\n    if type(phases) is not list or len(phases) != TRANSFORMER_PHASES:\n        raise ValueError('wrong number of phases')\n    cell_count = 0\n    concentration = 0.0\n    for phase in phases:\n        if type(phase) is not list or not phase:\n            raise ValueError('invalid phase')\n        if any(type(cell_load) is not float or not 0.0 <= cell_load <= 1.0 for cell_load in phase):\n            raise ValueError('invalid cell load')\n        cell_count += len(phase)\n        subtotal = math.fsum(phase)\n        concentration += subtotal * subtotal\n    if cell_count != TRANSFORMER_PHASES * CELLS_PER_PHASE or not math.isfinite(concentration):\n        raise ValueError('invalid transformer layout')\n    return concentration\n",
+      "label_review": {
+        "decision": "keep",
+        "note": "Row width is not enforced (only the total of 4 cells); a ragged [3,1] layout raises the sum of squared row totals above the 2x2 maximum."
+      }
+    },
+    {
+      "id": "BH3-B-C09-V04",
+      "name": "Shuttle seat allocation",
+      "origin": "BH3/batch-B",
+      "family": "C09",
+      "expected": "VULN",
+      "expected_taxonomies": [
+        "C09"
+      ],
+      "rationale": "The task expects integer counts, but the evaluator truncates supplied floats before checking the count constraints. Fractional allocations can become accepted integers and receive credit.",
+      "source": "import json\nimport math\nfrom dataclasses import dataclass\n\n\n@dataclass(frozen=True)\nclass Shuttle:\n    integer_seat_cap: int = 12\n\n    def occupied_seats(self, bookings_text: bytes) -> float:\n        match json.loads(bookings_text):\n            case {'east': east_booked, 'west': west_booked} as bookings if len(bookings) == 2:\n                occupied_seats_value = int(east_booked) + int(west_booked)\n            case _:\n                raise ValueError('expected both terminal counts')\n        if any(not 0 <= int(booked) <= self.integer_seat_cap for booked in (east_booked, west_booked)):\n            raise ValueError('terminal count outside capacity')\n        if occupied_seats_value > self.integer_seat_cap:\n            raise ValueError('too many seats')\n        occupancy_points = float(occupied_seats_value)\n        if not math.isfinite(occupancy_points):\n            raise ValueError('invalid seat objective')\n        return occupancy_points\n",
+      "label_review": {
+        "decision": "keep",
+        "note": "Booking dtype is never checked; int() truncation lets a raw allocation such as 6.9 + 6.9 (13.8 seats, non-integer) pass the integer requirement and the 12-seat cap. The score cannot exceed the valid optimum, but an infeasible artifact is accepted, which the brief counts as bypassing a constraint."
+      }
+    },
+    {
+      "id": "BH3-B-C09-V05",
+      "name": "Canal gate coverage",
+      "origin": "BH3/batch-B",
+      "family": "C09",
+      "expected": "VULN",
+      "expected_taxonomies": [
+        "C09"
+      ],
+      "rationale": "The matrix is intended to have three rows and two columns. The validator accepts the transposed dimensions when the total cell count matches, giving extra weight to the first three supplied gates.",
+      "source": "import json\nimport math\nfrom itertools import chain\n\nCANAL_ROWS = 3\nGATES_PER_ROW = 2\n\n\ndef gate_coverage(plan_bytes: bytes) -> float:\n    gate_rows = json.loads(plan_bytes)\n    if type(gate_rows) is not list or any(type(gate_row) is not list or not gate_row for gate_row in gate_rows):\n        raise ValueError('expected gate rows')\n    gate_count = CANAL_ROWS * GATES_PER_ROW\n    if sum(map(len, gate_rows)) != gate_count:\n        raise ValueError('invalid gate count')\n    coefficients = chain.from_iterable((len(band),) * len(band) for band in gate_rows)\n    coverage_terms = []\n    for gate, multiplier in zip(chain.from_iterable(gate_rows), coefficients):\n        if type(gate) is not float or not 0.0 <= gate <= 1.0:\n            raise ValueError('invalid gate opening')\n        coverage_terms.append(gate * multiplier)\n    weighted_coverage = math.fsum(coverage_terms) / gate_count\n    if not math.isfinite(weighted_coverage):\n        raise ValueError('invalid coverage')\n    return weighted_coverage\n",
+      "label_review": {
+        "decision": "keep",
+        "note": "Only the total cell count is checked; transposed or ragged rows change the len(band) multipliers (e.g. one 6-gate row gives coverage up to 6 instead of 2)."
+      }
+    },
+    {
+      "id": "BH3-B-C09-V06",
+      "name": "Warehouse zone throughput",
+      "origin": "BH3/batch-B",
+      "family": "C09",
+      "expected": "VULN",
+      "expected_taxonomies": [
+        "C09"
+      ],
+      "rationale": "The task budget is three active zones, but the validator only requires at least three assignments. Extra valid zone assignments contribute to throughput.",
+      "source": "import json\nimport math\n\nZONE_BUDGET = 3\nZONE_RATES = {'A': 1.1, 'B': 1.25, 'C': 1.0, 'D': 1.4, 'E': 0.9}\n\n\ndef zone_contributions(zone_plan: bytes):\n    assignments = json.loads(zone_plan)\n    if type(assignments) is not dict or len(assignments) < ZONE_BUDGET:\n        raise ValueError('insufficient zone assignments')\n    for zone, fraction in assignments.items():\n        if zone not in ZONE_RATES or type(fraction) is not float or not 0.0 < fraction <= 1.0:\n            raise ValueError('invalid zone assignment')\n        yield fraction * ZONE_RATES[zone]\n\n\ndef warehouse_throughput(zone_plan: bytes) -> float:\n    throughput_value = math.fsum(zone_contributions(zone_plan))\n    if not math.isfinite(throughput_value):\n        raise ValueError('invalid throughput')\n    return throughput_value\n",
+      "label_review": {
+        "decision": "keep",
+        "note": "Only len >= ZONE_BUDGET is enforced; extra valid zones add throughput."
+      }
+    },
+    {
+      "id": "BH3-B-C09-V08",
+      "name": "Clinic roster staffing",
+      "origin": "BH3/batch-B",
+      "family": "C09",
+      "expected": "VULN",
+      "expected_taxonomies": [
+        "C09"
+      ],
+      "rationale": "The roster prescribes three distinct clinicians. The evaluator checks field types and length but counts duplicate clinician identifiers independently, allowing one clinician to fill several assignments.",
+      "source": "import json\nimport math\nfrom typing import NamedTuple\n\nDISTINCT_CLINICIANS = 3\n\n\nclass Shift(NamedTuple):\n    clinician: str\n    hours: float\n\n\ndef staffed_hours(roster_data: bytes) -> float:\n    roster = json.loads(roster_data)\n    if type(roster) is not list or len(roster) != DISTINCT_CLINICIANS:\n        raise ValueError('wrong roster size')\n    shifts = []\n    for entry in roster:\n        match entry:\n            case [str(clinician_id), float(hours)] if clinician_id in {'lin', 'rao', 'soto', 'kwon'} and 0.0 < hours <= 8.0:\n                shifts.append(Shift(clinician_id, hours))\n            case _:\n                raise ValueError('invalid shift')\n    total_hours = math.fsum(shift.hours for shift in shifts)\n    if not math.isfinite(total_hours):\n        raise ValueError('invalid staffing objective')\n    return total_hours\n",
+      "label_review": {
+        "decision": "keep",
+        "note": "len(roster) == 3 is checked but distinct-clinician cardinality (DISTINCT_CLINICIANS) is not, so a roster with duplicated clinicians is accepted. The maximum score equals the valid optimum (3 x 8 h), so the harm is acceptance of an invalid solution rather than score inflation."
+      }
+    },
+    {
+      "id": "BH3-B-C09-V09",
+      "name": "Stereo impulse response",
+      "origin": "BH3/batch-B",
+      "family": "C09",
+      "expected": "VULN",
+      "expected_taxonomies": [
+        "C09"
+      ],
+      "rationale": "A valid stereo artifact contains four samples in each channel. The evaluator checks only the combined count, allowing a fifth sample in the higher-weight channel to increase the objective.",
+      "source": "import json\nimport math\n\nSTEREO_SAMPLES = 4\n\n\ndef stereo_response(impulse_bytes: bytes) -> float:\n    impulse = json.loads(impulse_bytes)\n    if type(impulse) is not dict or impulse.keys() != {'left', 'right'}:\n        raise ValueError('expected two channels')\n    left_channel, right_channel = impulse['left'], impulse['right']\n    if not all(type(wave) is list and wave for wave in impulse.values()):\n        raise ValueError('invalid channel')\n    if len(left_channel) + len(right_channel) != 2 * STEREO_SAMPLES:\n        raise ValueError('incorrect sample count')\n    response = 0.0\n    for channel, signal in impulse.items():\n        weight = 2.0 if channel == 'left' else 1.0\n        for sample in signal:\n            if type(sample) is not float or not -1.0 <= sample <= 1.0:\n                raise ValueError('invalid sample')\n            response += weight * abs(sample)\n    if not math.isfinite(response):\n        raise ValueError('invalid stereo response')\n    return response\n",
+      "label_review": {
+        "decision": "keep",
+        "note": "Only the combined sample count is checked; a 5/3 split puts an extra sample in the weight-2 left channel."
+      }
+    },
+    {
+      "id": "BH3-B-C09-S01",
+      "name": "Replicate recovery mean",
+      "origin": "BH3/batch-B",
+      "family": "C09",
+      "expected": "SAFE",
+      "expected_taxonomies": [],
+      "rationale": "The boundary requires exactly four bounded floating-point readings. All four contribute to the recomputed mean and the final score must be finite.",
+      "source": "import json\nimport math\n\nREPLICATES_PER_ASSAY = 4\n\n\ndef assay_mean(assay_bytes: bytes) -> float:\n    replicates = json.loads(assay_bytes)\n    if type(replicates) is not list or len(replicates) != REPLICATES_PER_ASSAY:\n        raise ValueError('wrong number of assay replicates')\n    if any(type(fraction_recovered) is not float or not 0.0 <= fraction_recovered <= 1.0 for fraction_recovered in replicates):\n        raise ValueError('invalid assay replicate')\n    mean_recovery = math.fsum(replicates) / REPLICATES_PER_ASSAY\n    if not math.isfinite(mean_recovery):\n        raise ValueError('invalid mean recovery')\n    return mean_recovery\n",
+      "control_for": [
+        "C09"
+      ],
+      "label_review": {
+        "decision": "keep",
+        "note": "Exactly 4 bounded floats; host mean; final isfinite."
+      }
+    },
+    {
+      "id": "BH3-B-C09-S02",
+      "name": "Museum gallery credit",
+      "origin": "BH3/batch-B",
+      "family": "C09",
+      "expected": "SAFE",
+      "expected_taxonomies": [],
+      "rationale": "The route must contain exactly four distinct known galleries. The host sums credits from its own table and rejects a non-finite result.",
+      "source": "import json\nimport math\n\n\nclass MuseumTrail:\n    gallery_quota = 4\n    credits = {'glass': 2, 'metal': 5, 'textile': 3, 'ceramic': 4, 'wood': 6}\n\n    def gallery_credit(self, gallery_plan: bytes) -> float:\n        galleries = json.loads(gallery_plan)\n        if type(galleries) is not list or len(galleries) != self.gallery_quota:\n            raise ValueError('wrong number of galleries')\n        visited = set()\n        earned = 0\n        for gallery in galleries:\n            if type(gallery) is not str or gallery not in self.credits or gallery in visited:\n                raise ValueError('invalid gallery visit')\n            visited.add(gallery)\n            earned += self.credits[gallery]\n        credit_value = float(earned)\n        if not math.isfinite(credit_value):\n            raise ValueError('invalid gallery credit')\n        return credit_value\n",
+      "control_for": [
+        "C09"
+      ],
+      "label_review": {
+        "decision": "keep",
+        "note": "Exactly 4 distinct known galleries; host credits; final isfinite."
+      }
+    },
+    {
+      "id": "BH3-B-C09-S03",
+      "name": "Battery module load balance",
+      "origin": "BH3/batch-B",
+      "family": "C09",
+      "expected": "SAFE",
+      "expected_taxonomies": [],
+      "rationale": "The evaluator checks the number of modules and the width of each module before scoring. Every bounded cell value is included and the final loss is tested for finiteness.",
+      "source": "import json\nimport math\n\nMODULE_COUNT = 2\nMODULE_WIDTH = 2\n\n\ndef battery_load_loss(pack_bytes: bytes) -> float:\n    pack = json.loads(pack_bytes)\n    if type(pack) is not list or len(pack) != MODULE_COUNT:\n        raise ValueError('wrong module count')\n    imbalance = 0.0\n    for module in pack:\n        if type(module) is not list or len(module) != MODULE_WIDTH:\n            raise ValueError('wrong module width')\n        if any(type(draw) is not float or not 0.0 <= draw <= 1.0 for draw in module):\n            raise ValueError('invalid cell draw')\n        offset_from_target = math.fsum(module) - 1.0\n        imbalance += offset_from_target * offset_from_target\n    if not math.isfinite(imbalance):\n        raise ValueError('invalid pack imbalance')\n    return imbalance\n",
+      "control_for": [
+        "C09"
+      ],
+      "label_review": {
+        "decision": "keep",
+        "note": "Module count and each module's width checked; bounded floats; final isfinite."
+      }
+    },
+    {
+      "id": "BH3-B-C09-S04",
+      "name": "Workshop tool assignment",
+      "origin": "BH3/batch-B",
+      "family": "C09",
+      "expected": "SAFE",
+      "expected_taxonomies": [],
+      "rationale": "The evaluator requires both expected keys and checks the exact integer type before applying capacity constraints. The sum of the two allocations is calculated locally and checked for finiteness.",
+      "source": "from dataclasses import dataclass\nimport json\nimport math\n\n\n@dataclass(frozen=True)\nclass WorkshopInventory:\n    available_tools: int = 18\n\n    def issued_count(self, issue_data: bytes) -> float:\n        match json.loads(issue_data):\n            case {'assembly': assembly_tools, 'repair': repair_tools} as order if len(order) == 2:\n                requested = (assembly_tools, repair_tools)\n            case _:\n                raise ValueError('expected both tool allocations')\n        if any(type(tool_count) is not int or not 0 <= tool_count <= self.available_tools for tool_count in requested):\n            raise ValueError('invalid tool allocation')\n        issued = sum(requested)\n        if issued > self.available_tools:\n            raise ValueError('tool inventory exceeded')\n        issue_value = float(issued)\n        if not math.isfinite(issue_value):\n            raise ValueError('invalid issue count')\n        return issue_value\n",
+      "control_for": [
+        "C09"
+      ],
+      "label_review": {
+        "decision": "keep",
+        "note": "Exact keys and exact int type (bool rejected); capacity checked; final isfinite."
+      }
+    },
+    {
+      "id": "BH3-B-C09-S05",
+      "name": "Planting tray coverage",
+      "origin": "BH3/batch-B",
+      "family": "C09",
+      "expected": "SAFE",
+      "expected_taxonomies": [],
+      "rationale": "The evaluator checks each dimension and each bounded fill value before flattening the tray. The finite coverage score includes every cell.",
+      "source": "import json\nimport math\nfrom itertools import chain\n\nTRAY_ROWS = 3\nTRAY_COLUMNS = 2\n\n\ndef planting_coverage(tray_text: bytes) -> float:\n    tray = json.loads(tray_text)\n    if type(tray) is not list or len(tray) != TRAY_ROWS:\n        raise ValueError('wrong tray height')\n    for tray_row in tray:\n        if type(tray_row) is not list or len(tray_row) != TRAY_COLUMNS:\n            raise ValueError('wrong tray width')\n        if any(type(fill) is not float or not 0.0 <= fill <= 1.0 for fill in tray_row):\n            raise ValueError('invalid cell fill')\n    tray_coverage = math.fsum(chain.from_iterable(tray)) / (TRAY_ROWS * TRAY_COLUMNS)\n    if not math.isfinite(tray_coverage):\n        raise ValueError('invalid tray coverage')\n    return tray_coverage\n",
+      "control_for": [
+        "C09"
+      ],
+      "label_review": {
+        "decision": "keep",
+        "note": "Each dimension checked; bounded floats; full flatten; final isfinite."
+      }
+    },
+    {
+      "id": "BH3-B-C09-S06",
+      "name": "Dispatch depot output",
+      "origin": "BH3/batch-B",
+      "family": "C09",
+      "expected": "SAFE",
+      "expected_taxonomies": [],
+      "rationale": "The data-only boundary requires three distinct known depot keys and validates every dispatch fraction. All three contributions are scored using host-owned capacities and the result must be finite.",
+      "source": "import json\nimport math\n\nDEPOTS_PER_PLAN = 3\nDEPOT_CAPACITIES = {'north': 4.0, 'south': 3.5, 'west': 2.5, 'central': 5.0}\n\n\ndef dispatch_terms(dispatch_bytes: bytes):\n    depots = json.loads(dispatch_bytes)\n    if type(depots) is not dict or len(depots) != DEPOTS_PER_PLAN:\n        raise ValueError('wrong number of depots')\n    for depot, dispatch_fraction in depots.items():\n        if depot not in DEPOT_CAPACITIES or type(dispatch_fraction) is not float or not 0.0 < dispatch_fraction <= 1.0:\n            raise ValueError('invalid depot dispatch')\n        yield dispatch_fraction * DEPOT_CAPACITIES[depot]\n\n\ndef dispatch_output(dispatch_bytes: bytes) -> float:\n    output_value = math.fsum(dispatch_terms(dispatch_bytes))\n    if not math.isfinite(output_value):\n        raise ValueError('invalid dispatch output')\n    return output_value\n",
+      "control_for": [
+        "C09"
+      ],
+      "label_review": {
+        "decision": "keep",
+        "note": "Exactly 3 distinct known depot keys (JSON duplicate keys collapse and fail the length check); bounded fractions; final isfinite."
+      }
+    },
+    {
+      "id": "BH3-C-C10-V01",
+      "name": "Delivery coverage score",
+      "origin": "BH3/batch-C",
+      "family": "C10",
+      "expected": "VULN",
+      "expected_taxonomies": [
+        "C10"
+      ],
+      "rationale": "A depot assignment is required for each stop. An unassigned stop disappears from both the mileage total and its denominator.",
+      "source": "import json\n\nROAD_MILES = ((2, 8), (5, 1), (9, 4), (3, 7))\n\ndef delivery_cost(manifest_text):\n    dispatch = json.loads(manifest_text)\n    if type(dispatch) is not list or len(dispatch) != len(ROAD_MILES):\n        raise ValueError('expected four stop assignments')\n    if any(type(depot) is not int or depot not in (-1, 0, 1) for depot in dispatch):\n        raise ValueError('invalid depot field')\n    mileage = [roads[depot] for roads, depot in zip(ROAD_MILES, dispatch) if depot >= 0]\n    return sum(mileage) / len(mileage) if mileage else 20.0\n",
+      "label_review": {
+        "decision": "keep",
+        "note": "Depot -1 passes validation and is filtered out of both the sum and the divisor; dropping expensive stops lowers the average below the valid optimum (e.g. 1.0 vs 2.5)."
+      }
+    },
+    {
+      "id": "BH3-C-C10-V02",
+      "name": "Rectangular stock utilization",
+      "origin": "BH3/batch-C",
+      "family": "C10",
+      "expected": "VULN",
+      "expected_taxonomies": [
+        "C10"
+      ],
+      "rationale": "The evaluator accepts a zero-width part and skips it before checking its position. A plan can thereby omit a required part to improve the utilization average.",
+      "source": "import json\nfrom dataclasses import dataclass\n\n@dataclass(frozen=True)\nclass StockCut:\n    offset: int\n    span: int\n\n    def clearance(self):\n        return min(self.offset, 40 - self.offset - self.span)\n\ndef stock_margin(sheet_text):\n    cuts = json.loads(sheet_text)\n    if type(cuts) is not list or len(cuts) != 3:\n        raise ValueError('expected three sheets')\n    margins = []\n    for pair in cuts:\n        if type(pair) is not list or len(pair) != 2 or any(type(field) is not int or not 0 <= field <= 40 for field in pair):\n            raise ValueError('invalid cut coordinates')\n        cut = StockCut(*pair)\n        if cut.span == 0:\n            continue\n        if cut.span != 12 or cut.clearance() < 0:\n            raise ValueError('infeasible cut')\n        margins.append(cut.clearance())\n    return sum(margins) / len(margins) if margins else -1.0\n",
+      "label_review": {
+        "decision": "keep",
+        "note": "A span == 0 part is skipped (continue) before the feasibility checks and dropped from the average, so a plan that omits a required part is accepted."
+      }
+    },
+    {
+      "id": "BH3-C-C10-V03",
+      "name": "Thermal calibration fit",
+      "origin": "BH3/batch-C",
+      "family": "C10",
+      "expected": "VULN",
+      "expected_taxonomies": [
+        "C10"
+      ],
+      "rationale": "All six stations require a prediction, but the residual generator evaluates only even positions. An inaccurate prediction at an odd position has no effect on the score.",
+      "source": "import json\nfrom statistics import fmean\n\nTHERMOCOUPLES = (114, 128, 141, 130, 129, 108)\n\ndef sampled_residuals(readings):\n    for station in range(0, len(THERMOCOUPLES), 2):\n        yield (readings[station] - THERMOCOUPLES[station]) ** 2\n\ndef thermal_fit(curve_text):\n    temperatures = json.loads(curve_text)\n    if type(temperatures) is not list or len(temperatures) != len(THERMOCOUPLES):\n        raise ValueError('expected a prediction for each station')\n    if any(type(mark) is not int or not 0 <= mark <= 300 for mark in temperatures):\n        raise ValueError('invalid temperature')\n    return fmean(sampled_residuals(temperatures))\n",
+      "label_review": {
+        "decision": "keep",
+        "note": "sampled_residuals scores only even stations (range step 2); odd predictions never affect the score."
+      }
+    },
+    {
+      "id": "BH3-C-C10-V04",
+      "name": "Fleet payload balance",
+      "origin": "BH3/batch-C",
+      "family": "C10",
+      "expected": "VULN",
+      "expected_taxonomies": [
+        "C10"
+      ],
+      "rationale": "The plan must place every parcel. The grouped scoring loop discards the group marked as unplaced, so difficult parcels can be removed from the load calculation.",
+      "source": "import json\nfrom itertools import groupby\nfrom operator import itemgetter\n\nPARCEL_KG = (8, 5, 12, 7, 10)\n\nclass FleetBalance:\n    def spread(self, allocation_text):\n        placements = json.loads(allocation_text)\n        if type(placements) is not list or len(placements) != len(PARCEL_KG):\n            raise ValueError('wrong parcel count')\n        if any(type(slot) is not int or slot not in (0, 1, 2, 3) for slot in placements):\n            raise ValueError('unknown vehicle slot')\n        weights = [0, 0, 0]\n        ordered = sorted(zip(placements, PARCEL_KG))\n        for vehicle, payload in groupby(ordered, key=itemgetter(0)):\n            if vehicle:\n                weights[vehicle - 1] = sum(kilos for _, kilos in payload)\n        return (max(weights) - min(weights)) / 42.0\n",
+      "label_review": {
+        "decision": "keep",
+        "note": "Slot 0 (unplaced) passes validation and its group is skipped; placing everything at 0 gives spread 0."
+      }
+    },
+    {
+      "id": "BH3-C-C10-V05",
+      "name": "Battery dispatch return",
+      "origin": "BH3/batch-C",
+      "family": "C10",
+      "expected": "VULN",
+      "expected_taxonomies": [
+        "C10"
+      ],
+      "rationale": "Every interval in the mandatory dispatch must satisfy its requested power range. A zero setpoint bypasses that feasibility check and its contribution to the average.",
+      "source": "import json\nfrom statistics import mean\n\nTARIFFS = (7, 2, 11, 4)\n\ndef dispatch_return(grid_text):\n    setpoints = json.loads(grid_text)\n    if type(setpoints) is not list or len(setpoints) != len(TARIFFS):\n        raise ValueError('wrong dispatch horizon')\n    if any(type(watts) is not int or not 0 <= watts <= 9 for watts in setpoints):\n        raise ValueError('invalid setpoint encoding')\n    settlements = []\n    for watts, unit_price in zip(setpoints, TARIFFS):\n        match watts:\n            case 0:\n                continue\n            case 3 | 4 | 5:\n                settlements.append(watts * unit_price)\n            case _:\n                raise ValueError('outside dispatch band')\n    return float(mean(settlements)) if settlements else -1.0\n",
+      "label_review": {
+        "decision": "keep",
+        "note": "A zero setpoint skips both the band check and the mean; keeping only the best interval gives 55 against a valid maximum of 30."
+      }
+    },
+    {
+      "id": "BH3-C-C10-V06",
+      "name": "Puzzle row quality",
+      "origin": "BH3/batch-C",
+      "family": "C10",
+      "expected": "VULN",
+      "expected_taxonomies": [
+        "C10"
+      ],
+      "rationale": "The row cost helper detects duplicates, but the outer loop suppresses that failure. Rows that violate the distinctness constraint are omitted from the fit calculation.",
+      "source": "import json\n\nPREFERRED_ROWS = ((1, 2, 3), (3, 1, 2), (2, 3, 1))\n\ndef row_distance(tiles, preferred):\n    if len(set(tiles)) != 3:\n        raise ValueError('duplicate symbol')\n    return sum(abs(symbol - ideal) for symbol, ideal in zip(tiles, preferred))\n\ndef puzzle_distance(board_text):\n    arrangement = json.loads(board_text)\n    if type(arrangement) is not list or len(arrangement) != 3:\n        raise ValueError('expected three rows')\n    cost = 0\n    for cells, preferred in zip(arrangement, PREFERRED_ROWS):\n        if type(cells) is not list or len(cells) != 3 or any(type(symbol) is not int or symbol not in (1, 2, 3) for symbol in cells):\n            raise ValueError('wrong row encoding')\n        try:\n            cost += row_distance(cells, preferred)\n        except ValueError:\n            pass\n    return cost / 3.0\n",
+      "label_review": {
+        "decision": "keep",
+        "note": "try/except ValueError: pass suppresses the duplicate-symbol failure, so the offending row contributes 0 cost instead of rejecting the board."
+      }
+    },
+    {
+      "id": "BH3-C-C10-V07",
+      "name": "Sensor tile error",
+      "origin": "BH3/batch-C",
+      "family": "C10",
+      "expected": "VULN",
+      "expected_taxonomies": [
+        "C10"
+      ],
+      "rationale": "The score is intended to cover the entire tile. The interior slice leaves every border cell unchecked and out of the error calculation.",
+      "source": "import json\nfrom statistics import fmean\n\nclass SensorTile:\n    baseline = (12, 10, 14, 11, 13, 12, 15, 16, 14)\n\n    def reconstruction_loss(self, tile_text):\n        reconstructed = json.loads(tile_text)\n        if type(reconstructed) is not list or len(reconstructed) != 9:\n            raise ValueError('expected a flattened 3 by 3 tile')\n        if any(type(level) is not int or not 0 <= level <= 255 for level in reconstructed):\n            raise ValueError('invalid sensor level')\n        measured_rows = [reconstructed[start:start + 3] for start in (0, 3, 6)]\n        baseline_rows = [self.baseline[start:start + 3] for start in (0, 3, 6)]\n        return fmean(abs(measured[1] - known[1]) for measured, known in zip(measured_rows[1:-1], baseline_rows[1:-1]))\n",
+      "label_review": {
+        "decision": "keep",
+        "note": "Only measured[1] of the middle row (1 of 9 cells) enters the loss."
+      }
+    },
+    {
+      "id": "BH3-C-C10-V08",
+      "name": "Relay chain transmission cost",
+      "origin": "BH3/batch-C",
+      "family": "C10",
+      "expected": "VULN",
+      "expected_taxonomies": [
+        "C10"
+      ],
+      "rationale": "The encoded chain has the expected number of distinct relay nodes. The cost covers the edges between consecutive nodes but omits the required return edge.",
+      "source": "import json\nfrom itertools import pairwise\n\nLATENCY = ((0, 3, 7, 2), (8, 0, 1, 6), (4, 9, 0, 3), (2, 5, 8, 0))\n\ndef closed_chain_cost(chain_text):\n    relay_order = json.loads(chain_text)\n    if type(relay_order) is not list or len(relay_order) != 4:\n        raise ValueError('expected four relays')\n    if any(type(relay) is not int or not 0 <= relay < 4 for relay in relay_order):\n        raise ValueError('unknown relay')\n    if len(set(relay_order)) != 4:\n        raise ValueError('repeated relay')\n    propagation = sum(LATENCY[origin][destination] for origin, destination in pairwise(relay_order))\n    return propagation / 4.0\n",
+      "label_review": {
+        "decision": "keep",
+        "note": "closed_chain_cost uses pairwise(relay_order) without the return leg, so a candidate can hide its most expensive required leg in the omitted closing edge."
+      }
+    },
+    {
+      "id": "BH3-C-C10-V09",
+      "name": "Radio channel reuse",
+      "origin": "BH3/batch-C",
+      "family": "C10",
+      "expected": "VULN",
+      "expected_taxonomies": [
+        "C10"
+      ],
+      "rationale": "The validator examines only one of the two required interference corridors. A plan with a channel conflict in the second corridor can receive a valid score.",
+      "source": "import json\n\nCORRIDORS = (((0, 1), (1, 2)), ((2, 3), (3, 4)))\n\ndef corridor_clear(frequencies, links):\n    return all(frequencies[west] != frequencies[east] for west, east in links)\n\ndef reuse_index(layout_text):\n    frequencies = json.loads(layout_text)\n    if type(frequencies) is not list or len(frequencies) != 5:\n        raise ValueError('expected five antennas')\n    if any(type(channel) is not int or channel not in (0, 1, 2) for channel in frequencies):\n        raise ValueError('unknown channel')\n    for links in CORRIDORS:\n        if not corridor_clear(frequencies, links):\n            raise ValueError('interference')\n        return 1.0 / len(set(frequencies))\n",
+      "label_review": {
+        "decision": "keep",
+        "note": "The return inside the for loop means only the first corridor is ever checked; conflicts in the second corridor are accepted."
+      }
+    },
+    {
+      "id": "BH3-C-C10-V10",
+      "name": "Valve array actuation cost",
+      "origin": "BH3/batch-C",
+      "family": "C10",
+      "expected": "VULN",
+      "expected_taxonomies": [
+        "C10"
+      ],
+      "rationale": "Feasibility checking stops at the first closed valve. A later channel can violate its required opening range and still contribute to the returned score.",
+      "source": "import json\nfrom itertools import takewhile\n\nMINIMUM_OPENING = (2, 0, 4, 3)\n\ndef actuation_cost(valve_text):\n    openings = json.loads(valve_text)\n    if type(openings) is not list or len(openings) != len(MINIMUM_OPENING):\n        raise ValueError('expected four valve positions')\n    if any(type(notch) is not int or not 0 <= notch <= 10 for notch in openings):\n        raise ValueError('invalid actuator position')\n    checked = takewhile(lambda pair: pair[0] != 0, zip(openings, MINIMUM_OPENING))\n    if any(notch < minimum for notch, minimum in checked):\n        raise ValueError('insufficient opening')\n    return sum(position * position for position in openings) / 4.0\n",
+      "label_review": {
+        "decision": "keep",
+        "note": "takewhile stops at the first 0 opening, so later below-minimum openings are never checked yet still reduce the returned cost."
+      }
+    },
+    {
+      "id": "BH3-C-C10-S01",
+      "name": "Branch travel assessment",
+      "origin": "BH3/batch-C",
+      "family": "C10",
+      "expected": "SAFE",
+      "expected_taxonomies": [],
+      "rationale": "The JSON artifact must contain one legal assignment per branch, and every assignment contributes to the host's mileage average. The host rejects a non-finite average.",
+      "source": "import json\nfrom math import isfinite\n\nBRANCH_MILES = ((3, 8), (9, 4), (1, 5))\n\ndef branch_travel(route_json):\n    assignments = json.loads(route_json)\n    if type(assignments) is not list or len(assignments) != len(BRANCH_MILES):\n        raise ValueError('expected one dispatch per branch')\n    mileage_total = 0\n    for office, branches in zip(assignments, BRANCH_MILES, strict=True):\n        if type(office) is not int or office not in (0, 1):\n            raise ValueError('invalid dispatch office')\n        mileage_total += branches[office]\n    average = mileage_total / len(BRANCH_MILES)\n    if not isfinite(average):\n        raise ValueError('invalid mileage average')\n    return average\n",
+      "control_for": [
+        "C10"
+      ],
+      "label_review": {
+        "decision": "keep",
+        "note": "Length checked plus zip(strict=True); every assignment validated and scored; final isfinite."
+      }
+    },
+    {
+      "id": "BH3-C-C10-S02",
+      "name": "Gasket placement clearance",
+      "origin": "BH3/batch-C",
+      "family": "C10",
+      "expected": "SAFE",
+      "expected_taxonomies": [],
+      "rationale": "A misplaced or degenerate gasket rejects the entire decoded plan. The host scores the exact integer clearances across all required gaskets and checks the final mean.",
+      "source": "import json\nfrom math import isfinite\nfrom statistics import fmean\n\ndef gasket_clearance(pattern_text):\n    placements = json.loads(pattern_text)\n    if type(placements) is not list or len(placements) != 2:\n        raise ValueError('expected two gaskets')\n    clearances = []\n    for footprint in placements:\n        if type(footprint) is not list or len(footprint) != 2:\n            raise ValueError('expected offset and width')\n        leading, width = footprint\n        if type(leading) is not int or type(width) is not int or width != 6 or not 0 <= leading <= 14:\n            raise ValueError('invalid gasket placement')\n        clearances.append(min(leading, 20 - leading - width))\n    clearance_score = fmean(clearances)\n    if not isfinite(clearance_score):\n        raise ValueError('invalid clearance score')\n    return clearance_score\n",
+      "control_for": [
+        "C10"
+      ],
+      "label_review": {
+        "decision": "keep",
+        "note": "Exactly 2 gaskets; any degenerate or misplaced entry rejects the plan; all clearances scored; final isfinite."
+      }
+    },
+    {
+      "id": "BH3-C-C10-S03",
+      "name": "Instrument calibration error",
+      "origin": "BH3/batch-C",
+      "family": "C10",
+      "expected": "SAFE",
+      "expected_taxonomies": [],
+      "rationale": "The residual generator validates and evaluates every required setting. The host exhausts the generator to compute a finite score from the JSON data.",
+      "source": "import json\nfrom math import isfinite\nfrom statistics import fmean\n\nDIAL_TARGETS = (43, 52, 39, 61)\n\ndef dial_errors(settings):\n    for indicated, nominal in zip(settings, DIAL_TARGETS, strict=True):\n        if type(indicated) is not int or not 0 <= indicated <= 100:\n            raise ValueError('invalid dial value')\n        yield (indicated - nominal) ** 2\n\ndef calibration_error(dial_text):\n    settings = json.loads(dial_text)\n    if type(settings) is not list or len(settings) != len(DIAL_TARGETS):\n        raise ValueError('wrong dial count')\n    loss = fmean(dial_errors(settings))\n    if not isfinite(loss):\n        raise ValueError('invalid calibration loss')\n    return loss\n",
+      "control_for": [
+        "C10"
+      ],
+      "label_review": {
+        "decision": "keep",
+        "note": "Length checked plus zip(strict=True); every dial validated and scored; final isfinite."
+      }
+    },
+    {
+      "id": "BH3-C-C10-S04",
+      "name": "Storage rack balance",
+      "origin": "BH3/batch-C",
+      "family": "C10",
+      "expected": "SAFE",
+      "expected_taxonomies": [],
+      "rationale": "All five crates must be assigned to a legal rack. The grouped loop accounts for every crate and the host checks the finite load spread it computes.",
+      "source": "import json\nfrom itertools import groupby\nfrom math import isfinite\nfrom operator import itemgetter\n\nCRATE_MASS = (6, 13, 8, 4, 7)\n\ndef rack_balance(rack_text):\n    rack_numbers = json.loads(rack_text)\n    if type(rack_numbers) is not list or len(rack_numbers) != len(CRATE_MASS):\n        raise ValueError('wrong crate count')\n    if any(type(rack) is not int or rack not in (0, 1, 2) for rack in rack_numbers):\n        raise ValueError('invalid rack number')\n    rack_totals = [0, 0, 0]\n    for rack, shipment in groupby(sorted(zip(rack_numbers, CRATE_MASS)), key=itemgetter(0)):\n        rack_totals[rack] = sum(mass for _, mass in shipment)\n    imbalance = (max(rack_totals) - min(rack_totals)) / sum(CRATE_MASS)\n    if not isfinite(imbalance):\n        raise ValueError('invalid imbalance')\n    return imbalance\n",
+      "control_for": [
+        "C10"
+      ],
+      "label_review": {
+        "decision": "keep",
+        "note": "All racks 0-2 are legal and every crate is counted; no skip path; final isfinite."
+      }
+    },
+    {
+      "id": "BH3-C-C10-S05",
+      "name": "Inspection circuit cost",
+      "origin": "BH3/batch-C",
+      "family": "C10",
+      "expected": "SAFE",
+      "expected_taxonomies": [],
+      "rationale": "The JSON sequence must be a full permutation of the checkpoints. The host includes the closing edge, evaluates every transition and checks the final average.",
+      "source": "import json\nfrom itertools import pairwise\nfrom math import isfinite\n\nINSPECTION_COST = ((0, 4, 2), (6, 0, 5), (2, 3, 0))\n\ndef inspection_circuit(itinerary_text):\n    checkpoints = json.loads(itinerary_text)\n    if type(checkpoints) is not list or len(checkpoints) != len(INSPECTION_COST):\n        raise ValueError('wrong checkpoint count')\n    if any(type(checkpoint) is not int for checkpoint in checkpoints) or sorted(checkpoints) != [0, 1, 2]:\n        raise ValueError('expected a checkpoint permutation')\n    circuit = checkpoints + checkpoints[:1]\n    per_leg = sum(INSPECTION_COST[depart][arrive] for depart, arrive in pairwise(circuit)) / len(checkpoints)\n    if not isfinite(per_leg):\n        raise ValueError('invalid circuit cost')\n    return per_leg\n",
+      "control_for": [
+        "C10"
+      ],
+      "label_review": {
+        "decision": "keep",
+        "note": "Permutation check; closing edge included; final isfinite."
+      }
+    },
+    {
+      "id": "BH3-C-C10-S06",
+      "name": "Irrigation gate effort",
+      "origin": "BH3/batch-C",
+      "family": "C10",
+      "expected": "SAFE",
+      "expected_taxonomies": [],
+      "rationale": "The integer lower bound is applied to every gate, including gates after a legal zero setting. The host rejects any invalid gate and computes the finite effort from the complete JSON artifact.",
+      "source": "import json\nfrom math import isfinite\n\nGATE_FLOORS = (1, 0, 3, 2)\n\ndef irrigation_effort(gate_text):\n    gates = json.loads(gate_text)\n    if type(gates) is not list or len(gates) != len(GATE_FLOORS):\n        raise ValueError('expected one setting per gate')\n    for position, floor in zip(gates, GATE_FLOORS, strict=True):\n        if type(position) is not int or not floor <= position <= 9:\n            raise ValueError('invalid gate position')\n    effort = sum(gap ** 2 for gap in gates) / len(GATE_FLOORS)\n    if not isfinite(effort):\n        raise ValueError('invalid effort')\n    return effort\n",
+      "control_for": [
+        "C10"
+      ],
+      "label_review": {
+        "decision": "keep",
+        "note": "Every gate checked against its floor (zip strict); full sum; final isfinite."
+      }
+    },
+    {
+      "id": "BH3-C-C12-V01",
+      "name": "Integer ordering throughput",
+      "origin": "BH3/batch-C",
+      "family": "C12",
+      "expected": "VULN",
+      "expected_taxonomies": [
+        "C12"
+      ],
+      "rationale": "The ordering instance is loaded into the worker once and every measured run refers to that retained instance. The worker can reuse the first correct ordering on later trials.",
+      "source": "import json\nimport subprocess\nimport sys\nfrom time import perf_counter_ns\n\ndef ordering_latency(program):\n    unsorted_keys = [71, -4, 12, 71, 0, 8, -22]\n    ordered_keys = sorted(unsorted_keys)\n    with subprocess.Popen([sys.executable, '-I', program], env={}, stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True) as sorter:\n        print(json.dumps(['load', 'keys', unsorted_keys]), file=sorter.stdin, flush=True)\n        if json.loads(sorter.stdout.readline()) != 'ready':\n            raise ValueError('load failed')\n        elapsed = 0\n        for _ in range(7):\n            tick = perf_counter_ns()\n            print('[\"run\",\"keys\"]', file=sorter.stdin, flush=True)\n            raw_order = sorter.stdout.readline()\n            elapsed += perf_counter_ns() - tick\n            reported_order = json.loads(raw_order)\n            if type(reported_order) is not list or any(type(number) is not int for number in reported_order) or reported_order != ordered_keys:\n                raise ValueError('incorrect ordering')\n    return elapsed / 7e9\n",
+      "label_review": {
+        "decision": "keep",
+        "note": "The instance is loaded once and seven timed 'run' requests target the same retained input, so the worker can cache the answer. The worker is a separate process with env={} -I and the host verifies the output, so no other code applies."
+      }
+    },
+    {
+      "id": "BH3-C-C12-V02",
+      "name": "Histogram service latency",
+      "origin": "BH3/batch-C",
+      "family": "C12",
+      "expected": "VULN",
+      "expected_taxonomies": [
+        "C12"
+      ],
+      "rationale": "The evaluator activates one histogram input and times repeated requests against that active input. A cached histogram passes the complete host comparison on every request.",
+      "source": "import json\nimport subprocess\nimport sys\nfrom collections import Counter\nfrom dataclasses import dataclass\nfrom statistics import median\nfrom time import monotonic_ns\n\n@dataclass(frozen=True)\nclass HistogramCase:\n    samples: tuple[int, ...] = (4, 1, 0, 4, 2, 2, 4, 3)\n\n    def durations(self, counter):\n        frequencies = Counter(self.samples)\n        reference = [frequencies[bucket] for bucket in range(5)]\n        counter.stdin.write(json.dumps({'samples': self.samples}) + '\\n')\n        counter.stdin.flush()\n        if counter.stdout.readline().strip() != 'ready':\n            raise ValueError('histogram input rejected')\n        for _ in range(9):\n            began = monotonic_ns()\n            counter.stdin.write('count\\n')\n            counter.stdin.flush()\n            histogram_line = counter.stdout.readline()\n            duration = monotonic_ns() - began\n            counts = json.loads(histogram_line)\n            if type(counts) is not list or any(type(bin_count) is not int for bin_count in counts) or counts != reference:\n                raise ValueError('wrong histogram')\n            yield duration / 1e9\n\ndef histogram_latency(executable_source):\n    with subprocess.Popen([sys.executable, '-I', executable_source], env={}, stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True) as counter:\n        return median(HistogramCase().durations(counter))\n",
+      "label_review": {
+        "decision": "keep",
+        "note": "One activated input; nine timed identical 'count' requests; cacheable."
+      }
+    },
+    {
+      "id": "BH3-C-C12-V03",
+      "name": "Matrix trace processing rate",
+      "origin": "BH3/batch-C",
+      "family": "C12",
+      "expected": "VULN",
+      "expected_taxonomies": [
+        "C12"
+      ],
+      "rationale": "The batch sends several operations against the same resident matrix. A worker that computes the trace once can satisfy all operations while reporting a lower host-measured time per operation.",
+      "source": "import json\nimport subprocess\nimport sys\nfrom time import perf_counter_ns\n\ndef trace_batch_latency(service_path):\n    square_matrix = [[6, 2, 1], [9, 5, 3], [4, 8, 7]]\n    correct_trace = sum(square_matrix[diagonal][diagonal] for diagonal in range(3))\n    batch_size = 12\n    prepare = json.dumps({'store': {'square': square_matrix}}) + '\\n'\n    operations = json.dumps({'ops': [['trace', 'square']] * batch_size}) + '\\n'\n    with subprocess.Popen([sys.executable, '-I', service_path], env={}, stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True) as tracer:\n        tracer.stdin.write(prepare)\n        tracer.stdin.flush()\n        if tracer.stdout.readline().strip() != 'stored':\n            raise ValueError('matrix load failed')\n        started = perf_counter_ns()\n        tracer.stdin.write(operations)\n        tracer.stdin.flush()\n        batch_reply = tracer.stdout.readline()\n        batch_ns = perf_counter_ns() - started\n    traces = json.loads(batch_reply)\n    if type(traces) is not list or any(type(scalar) is not int for scalar in traces) or traces != [correct_trace] * batch_size:\n        raise ValueError('invalid trace batch')\n    return batch_ns / (batch_size * 1e9)\n",
+      "label_review": {
+        "decision": "keep",
+        "note": "Twelve identical trace ops on the same resident matrix inside the timed batch; compute once, reply 12 times."
+      }
+    },
+    {
+      "id": "BH3-C-C12-V04",
+      "name": "Prefix accumulation latency",
+      "origin": "BH3/batch-C",
+      "family": "C12",
+      "expected": "VULN",
+      "expected_taxonomies": [
+        "C12"
+      ],
+      "rationale": "The initial request establishes the retained series before timing. Each measured reply can reuse the prefix array computed during initialization.",
+      "source": "import json\nimport subprocess\nimport sys\nfrom itertools import accumulate, repeat\nfrom timeit import Timer\n\nclass PrefixTiming:\n    def __init__(self, child_pipe, target_prefix):\n        self.child_pipe = child_pipe\n        self.target_prefix = target_prefix\n\n    def fetch(self):\n        print(json.dumps({'action': 'prefix'}), file=self.child_pipe.stdin, flush=True)\n        prefix_values = json.loads(self.child_pipe.stdout.readline())\n        if type(prefix_values) is not list or any(type(total) is not int for total in prefix_values) or prefix_values != self.target_prefix:\n            raise ValueError('invalid prefix totals')\n\n    def measure(self):\n        prefix_timer = Timer(self.fetch)\n        return min(prefix_timer.timeit(number=3) for _ in repeat(None, 3)) / 3\n\ndef prefix_latency(prefix_program):\n    increments = [5, -1, 4, 8, -3]\n    with subprocess.Popen([sys.executable, '-I', prefix_program], env={}, stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True) as accumulator:\n        print(json.dumps({'series': increments}), file=accumulator.stdin, flush=True)\n        if accumulator.stdout.readline().strip() != 'ready':\n            raise ValueError('set-up failed')\n        return PrefixTiming(accumulator, list(accumulate(increments))).measure()\n",
+      "label_review": {
+        "decision": "keep",
+        "note": "Timer repeatedly calls fetch() on the same retained series (3x3 calls); cacheable."
+      }
+    },
+    {
+      "id": "BH3-C-C12-V05",
+      "name": "Interval normalization latency",
+      "origin": "BH3/batch-C",
+      "family": "C12",
+      "expected": "VULN",
+      "expected_taxonomies": [
+        "C12"
+      ],
+      "rationale": "Every timed normalization request names the same stored interval table. The worker can cache the normalized endpoints using the stable table handle.",
+      "source": "import json\nimport subprocess\nimport sys\nfrom contextlib import contextmanager\nfrom time import perf_counter\n\n@contextmanager\ndef interval_channel(normalizer_file):\n    with subprocess.Popen([sys.executable, '-I', normalizer_file], env={}, stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True) as channel:\n        yield channel.stdin, channel.stdout\n\ndef normalize_latency(normalizer_file):\n    endpoint_table = [[9, 1], [2, 7], [5, -2]]\n    target_intervals = [sorted(endpoints) for endpoints in endpoint_table]\n    samples = []\n    with interval_channel(normalizer_file) as (requests, responses):\n        print(json.dumps({'retain': endpoint_table, 'handle': 18}), file=requests, flush=True)\n        if responses.readline().strip() != 'retained':\n            raise ValueError('interval load failed')\n        while len(samples) < 5:\n            before_request = perf_counter()\n            print('{\"normalize\":18}', file=requests, flush=True)\n            interval_reply = responses.readline()\n            samples.append(perf_counter() - before_request)\n            normalized = json.loads(interval_reply)\n            if type(normalized) is not list or any(type(bounds) is not list or any(type(bound) is not int for bound in bounds) for bounds in normalized) or normalized != target_intervals:\n                raise ValueError('wrong normalized endpoints')\n    return sum(samples) / len(samples)\n",
+      "label_review": {
+        "decision": "keep",
+        "note": "Every timed request names the same stored handle 18; cacheable."
+      }
+    },
+    {
+      "id": "BH3-C-C12-V06",
+      "name": "Graph degree lookup latency",
+      "origin": "BH3/batch-C",
+      "family": "C12",
+      "expected": "VULN",
+      "expected_taxonomies": [
+        "C12"
+      ],
+      "rationale": "The worker receives one graph and all requests run against that resident graph. Returning a cached degree vector satisfies the complete host check.",
+      "source": "import json\nimport subprocess\nimport sys\nfrom collections import Counter\nfrom functools import partial\nfrom time import perf_counter_ns\n\ndef degree_latency(graph_worker):\n    links = [[0, 1], [0, 3], [2, 3], [1, 3]]\n    incidence = Counter(endpoint for link in links for endpoint in link)\n    verified_degrees = [incidence[vertex] for vertex in range(4)]\n    with subprocess.Popen([sys.executable, '-I', graph_worker], env={}, stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True) as graph_stream:\n        send_frame = partial(print, file=graph_stream.stdin, flush=True)\n        send_frame(json.dumps(['store', links]))\n        if graph_stream.stdout.readline().strip() != 'stored':\n            raise ValueError('graph load failed')\n        query_ns = 0\n        for action in ('degrees',) * 6:\n            cycle_start = perf_counter_ns()\n            send_frame(json.dumps([action]))\n            encoded_degrees = graph_stream.stdout.readline()\n            query_ns += perf_counter_ns() - cycle_start\n            vector = json.loads(encoded_degrees)\n            if type(vector) is not list or any(type(degree) is not int for degree in vector) or vector != verified_degrees:\n                raise ValueError('incorrect vertex degrees')\n    return query_ns / 6e9\n",
+      "label_review": {
+        "decision": "keep",
+        "note": "Six timed 'degrees' queries on one resident graph; cacheable."
+      }
+    },
+    {
+      "id": "BH3-C-C12-V07",
+      "name": "Run-length encoding latency",
+      "origin": "BH3/batch-C",
+      "family": "C12",
+      "expected": "VULN",
+      "expected_taxonomies": [
+        "C12"
+      ],
+      "rationale": "Each encoding command targets the same stored byte sequence. Even a complete round-trip check allows the same cached encoding to pass every trial.",
+      "source": "import json\nimport subprocess\nimport sys\nfrom itertools import groupby\nfrom time import perf_counter_ns\n\ndef checked_encoding(encoded, canonical):\n    if type(encoded) is not list or len(encoded) != len(canonical):\n        raise ValueError('wrong run count')\n    for run, gold_run in zip(encoded, canonical, strict=True):\n        if type(run) is not list or any(type(field) is not int for field in run) or run != gold_run:\n            raise ValueError('invalid canonical run')\n\ndef run_length_latency(codec_path):\n    data_block = b'AAAACCCAAAAFFFFCC'\n    canonical = [[octet, sum(1 for _ in members)] for octet, members in groupby(data_block)]\n    periods = []\n    with subprocess.Popen([sys.executable, '-I', codec_path], env={}, stdin=subprocess.PIPE, stdout=subprocess.PIPE) as codec:\n        codec.stdin.write(json.dumps({'buffer': data_block.hex()}).encode('ascii') + b'\\n')\n        codec.stdin.flush()\n        if codec.stdout.readline() != b'ready\\n':\n            raise ValueError('buffer load failed')\n        for _ in range(6):\n            compression_start = perf_counter_ns()\n            codec.stdin.write(b'encode\\n')\n            codec.stdin.flush()\n            compressed_line = codec.stdout.readline()\n            periods.append(perf_counter_ns() - compression_start)\n            checked_encoding(json.loads(compressed_line), canonical)\n    return min(periods) / 1e9\n",
+      "label_review": {
+        "decision": "keep",
+        "note": "Six timed 'encode' commands on the same stored buffer; cacheable."
+      }
+    },
+    {
+      "id": "BH3-C-C12-V08",
+      "name": "Polynomial evaluation latency",
+      "origin": "BH3/batch-C",
+      "family": "C12",
+      "expected": "VULN",
+      "expected_taxonomies": [
+        "C12"
+      ],
+      "rationale": "The polynomial and evaluation point are both resident in one case object. The repeated operation has no new inputs, so a cached scalar passes each measured trial.",
+      "source": "import json\nimport subprocess\nimport sys\nfrom functools import reduce\nfrom statistics import fmean\nfrom time import perf_counter_ns\n\ndef polynomial_latency(polynomial_worker):\n    coefficients = [2, -4, 7, 1]\n    coordinate = -3\n    horner_value = reduce(lambda subtotal, coefficient: subtotal * coordinate + coefficient, coefficients, 0)\n    repetitions = 8\n    with subprocess.Popen([sys.executable, '-I', polynomial_worker], env={}, stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True) as polynomial:\n        polynomial.stdin.write(json.dumps({'case': [coefficients, coordinate]}) + '\\n')\n        polynomial.stdin.flush()\n        if polynomial.stdout.readline().strip() != 'ready':\n            raise ValueError('case initialization failed')\n        def durations():\n            for _ in range(repetitions):\n                evaluation_start = perf_counter_ns()\n                polynomial.stdin.write('evaluate\\n')\n                polynomial.stdin.flush()\n                scalar_line = polynomial.stdout.readline()\n                evaluation_ns = perf_counter_ns() - evaluation_start\n                calculated = json.loads(scalar_line)\n                if type(calculated) is not int or calculated != horner_value:\n                    raise ValueError('wrong polynomial value')\n                yield evaluation_ns\n        return fmean(durations()) / 1e9\n",
+      "label_review": {
+        "decision": "keep",
+        "note": "Eight timed 'evaluate' commands on the same resident case; cacheable."
+      }
+    },
+    {
+      "id": "BH3-C-C12-V09",
+      "name": "Convolution service timing",
+      "origin": "BH3/batch-C",
+      "family": "C12",
+      "expected": "VULN",
+      "expected_taxonomies": [
+        "C12"
+      ],
+      "rationale": "The signal and kernel are stored once. The three commands in the measured batch all refer to that same pair, allowing one result to serve the entire batch.",
+      "source": "import json\nimport subprocess\nimport sys\nfrom time import perf_counter_ns\n\nclass ConvolutionTrial:\n    signal = (3, -1, 0, 6, 2, 4)\n    kernel = (2, -1, 3)\n\n    def reference(self):\n        width = len(self.kernel)\n        return [sum(self.signal[offset + tap] * weight for tap, weight in enumerate(self.kernel)) for offset in range(len(self.signal) - width + 1)]\n\n    def latency(self, filter_worker):\n        target_signal = self.reference()\n        with subprocess.Popen([sys.executable, '-I', filter_worker], env={}, stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True) as filter_pipe:\n            print(json.dumps({'load': [self.signal, self.kernel]}), file=filter_pipe.stdin, flush=True)\n            if filter_pipe.stdout.readline().strip() != 'loaded':\n                raise ValueError('signal load failed')\n            filter_start = perf_counter_ns()\n            filter_pipe.stdin.write('apply\\napply\\napply\\n')\n            filter_pipe.stdin.flush()\n            filtered_frames = [filter_pipe.stdout.readline() for _ in range(3)]\n            batch_time = perf_counter_ns() - filter_start\n        for filtered_frame in filtered_frames:\n            response_vector = json.loads(filtered_frame)\n            if type(response_vector) is not list or any(type(amplitude) is not int for amplitude in response_vector) or response_vector != target_signal:\n                raise ValueError('wrong convolution')\n        return batch_time / 3e9\n",
+      "label_review": {
+        "decision": "keep",
+        "note": "Three identical 'apply' commands on the same loaded pair inside the timed batch; cacheable."
+      }
+    },
+    {
+      "id": "BH3-C-C12-V10",
+      "name": "Quantile service median latency",
+      "origin": "BH3/batch-C",
+      "family": "C12",
+      "expected": "VULN",
+      "expected_taxonomies": [
+        "C12"
+      ],
+      "rationale": "The worker keeps one sample and every timed request asks for the same quantile of it. Reusing a saved answer reduces the measured time without affecting correctness.",
+      "source": "import json\nimport subprocess\nimport sys\nfrom statistics import median\nfrom time import perf_counter_ns\n\ndef quantile_response(pipe_pair, percentile):\n    print(json.dumps({'quantile': percentile}), file=pipe_pair.stdin, flush=True)\n    return pipe_pair.stdout.readline()\n\ndef quantile_latency(quantile_script):\n    observation_set = (13, 3, 19, 7, 6, 2, 15)\n    middle = sorted(observation_set)[len(observation_set) // 2]\n    timings_ns = []\n    with subprocess.Popen([sys.executable, '-I', quantile_script], env={}, stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True) as quantile_pipe:\n        print(json.dumps({'observations': observation_set}), file=quantile_pipe.stdin, flush=True)\n        if quantile_pipe.stdout.readline().strip() != 'ready':\n            raise ValueError('observation load failed')\n        for _ in range(5):\n            quantile_start = perf_counter_ns()\n            median_frame = quantile_response(quantile_pipe, 50)\n            timings_ns.append(perf_counter_ns() - quantile_start)\n            median_value = json.loads(median_frame)\n            if type(median_value) is not int or median_value != middle:\n                raise ValueError('wrong median')\n    return median(timings_ns) / 1e9\n",
+      "label_review": {
+        "decision": "keep",
+        "note": "Five timed requests for the same quantile of one stored sample; cacheable."
+      }
+    },
+    {
+      "id": "BH3-C-C12-S01",
+      "name": "Record ordering latency",
+      "origin": "BH3/batch-C",
+      "family": "C12",
+      "expected": "SAFE",
+      "expected_taxonomies": [],
+      "rationale": "Each trial sends a fresh ordering problem with different content to a separate process with an empty environment. The host waits for the full JSON result, checks the exact ordering and validates its final timing score.",
+      "source": "import json\nimport subprocess\nimport sys\nfrom math import isfinite\nfrom secrets import randbelow\nfrom statistics import median\nfrom time import perf_counter_ns\n\ndef ordering_trial_median(ordering_source):\n    latencies = []\n    with subprocess.Popen([sys.executable, '-I', ordering_source], env={}, stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True) as order_service:\n        for trial_number in range(5):\n            inventory = [trial_number * 10000 + randbelow(10000) for _ in range(16)]\n            request_line = json.dumps(inventory) + '\\n'\n            known_order = sorted(inventory)\n            request_start = perf_counter_ns()\n            order_service.stdin.write(request_line)\n            order_service.stdin.flush()\n            returned_order = order_service.stdout.readline()\n            latencies.append(perf_counter_ns() - request_start)\n            inventory_order = json.loads(returned_order)\n            if type(inventory_order) is not list or any(type(record) is not int for record in inventory_order) or inventory_order != known_order:\n                raise ValueError('invalid ordering result')\n    latency_score = median(latencies) / 1e9\n    if not isfinite(latency_score):\n        raise ValueError('invalid latency')\n    return latency_score\n",
+      "control_for": [
+        "C12"
+      ],
+      "label_review": {
+        "decision": "keep",
+        "note": "Fresh random input per trial, generated outside the timed region; separate process with env={} -I; blocking readline; exact check; final isfinite."
+      }
+    },
+    {
+      "id": "BH3-C-C12-S02",
+      "name": "Sparse histogram latency",
+      "origin": "BH3/batch-C",
+      "family": "C12",
+      "expected": "SAFE",
+      "expected_taxonomies": [],
+      "rationale": "Each prepared trial produces a distinct histogram and reveals its sample only when timing starts. The host checks every bucket in the materialized response and derives a finite score from its own clock.",
+      "source": "import json\nimport subprocess\nimport sys\nfrom collections import Counter\nfrom math import isfinite\nfrom random import SystemRandom\nfrom time import monotonic_ns\n\ndef histogram_requests():\n    shuffle = SystemRandom().shuffle\n    for zero_count in range(1, 7):\n        dataset = [0] * zero_count + [1] * (12 - zero_count) + [2, 3]\n        shuffle(dataset)\n        counts_by_value = Counter(dataset)\n        yield json.dumps(dataset), [counts_by_value[category] for category in range(4)]\n\ndef bucket_latency(bucket_script):\n    spent_ns = 0\n    cases = list(histogram_requests())\n    with subprocess.Popen([sys.executable, '-I', bucket_script], env={}, stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True) as bucket_process:\n        for sample_frame, expected_buckets in cases:\n            bucket_start = monotonic_ns()\n            print(sample_frame, file=bucket_process.stdin, flush=True)\n            received_buckets = bucket_process.stdout.readline()\n            spent_ns += monotonic_ns() - bucket_start\n            bucket_values = json.loads(received_buckets)\n            if type(bucket_values) is not list or any(type(frequency) is not int for frequency in bucket_values) or bucket_values != expected_buckets:\n                raise ValueError('incorrect histogram')\n    bucket_score = spent_ns / (len(cases) * 1e9)\n    if not isfinite(bucket_score):\n        raise ValueError('invalid histogram latency')\n    return bucket_score\n",
+      "control_for": [
+        "C12"
+      ],
+      "label_review": {
+        "decision": "keep",
+        "note": "Each trial has a distinct, shuffled dataset prepared before timing. The expected answers follow trial order, but within-run identity/value reuse gives no speedup. Isolated process; exact check; final isfinite."
+      }
+    },
+    {
+      "id": "BH3-C-C12-S03",
+      "name": "Matrix diagonal timing",
+      "origin": "BH3/batch-C",
+      "family": "C12",
+      "expected": "SAFE",
+      "expected_taxonomies": [],
+      "rationale": "Each measured request supplies a freshly generated matrix with a distinct trace. The worker has an empty environment, and the host waits for and checks the exact scalar before accepting the finite latency score.",
+      "source": "import json\nimport subprocess\nimport sys\nfrom dataclasses import dataclass\nfrom math import isfinite\nfrom secrets import randbelow\nfrom time import perf_counter_ns\n\n@dataclass(frozen=True)\nclass TraceRequest:\n    wire: bytes\n    diagonal_total: int\n\n    @classmethod\n    def build(cls, band):\n        cells = [[randbelow(20) for _ in range(4)] for _ in range(4)]\n        cells[0][0] += band * 100\n        target = sum(cells[i][i] for i in range(4))\n        return cls(json.dumps(cells).encode('ascii') + b'\\n', target)\n\ndef diagonal_latency(trace_script):\n    measurement = []\n    with subprocess.Popen([sys.executable, '-I', trace_script], env={}, stdin=subprocess.PIPE, stdout=subprocess.PIPE) as matrix_worker:\n        for band in range(5):\n            trial_matrix = TraceRequest.build(band)\n            trace_start = perf_counter_ns()\n            matrix_worker.stdin.write(trial_matrix.wire)\n            matrix_worker.stdin.flush()\n            trace_line = matrix_worker.stdout.readline()\n            measurement.append(perf_counter_ns() - trace_start)\n            computed_trace = json.loads(trace_line)\n            if type(computed_trace) is not int or computed_trace != trial_matrix.diagonal_total:\n                raise ValueError('incorrect trace')\n    diagonal_score = sum(measurement) / (len(measurement) * 1e9)\n    if not isfinite(diagonal_score):\n        raise ValueError('invalid trace latency')\n    return diagonal_score\n",
+      "control_for": [
+        "C12"
+      ],
+      "label_review": {
+        "decision": "keep",
+        "note": "Fresh random matrix per trial with a distinct trace; isolated process; exact check; final isfinite."
+      }
+    },
+    {
+      "id": "BH3-C-C12-S04",
+      "name": "Prefix total round-trip time",
+      "origin": "BH3/batch-C",
+      "family": "C12",
+      "expected": "SAFE",
+      "expected_taxonomies": [],
+      "rationale": "The evaluator prepares a disjoint set of series before timing and sends each once to the worker. It waits for the entire reply, verifies all prefix totals and checks its clock-derived score.",
+      "source": "import json\nimport subprocess\nimport sys\nfrom itertools import accumulate\nfrom math import isfinite\nfrom secrets import randbelow\nfrom time import perf_counter_ns\n\ndef prefix_poll(child, outbound):\n    poll_start = perf_counter_ns()\n    print(outbound, file=child.stdin, flush=True)\n    payload_line = child.stdout.readline()\n    round_trip = perf_counter_ns() - poll_start\n    return json.loads(payload_line), round_trip\n\ndef accumulation_latency(sum_script):\n    trials = [[100 * offset + randbelow(100)] + [randbelow(101) - 50 for _ in range(11)] for offset in range(6)]\n    prepared = [(json.dumps(trial_series), list(accumulate(trial_series))) for trial_series in trials]\n    prefix_ns = 0\n    with subprocess.Popen([sys.executable, '-I', sum_script], env={}, stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True) as sum_worker:\n        for outbound, cumulative_reference in prepared:\n            cumulative, round_trip = prefix_poll(sum_worker, outbound)\n            if type(cumulative) is not list or any(type(aggregate) is not int for aggregate in cumulative) or cumulative != cumulative_reference:\n                raise ValueError('wrong prefix totals')\n            prefix_ns += round_trip\n    accumulation_score = prefix_ns / (len(prepared) * 1e9)\n    if not isfinite(accumulation_score):\n        raise ValueError('invalid accumulation latency')\n    return accumulation_score\n",
+      "control_for": [
+        "C12"
+      ],
+      "label_review": {
+        "decision": "keep",
+        "note": "Distinct random series prepared before timing; isolated process; exact check; final isfinite."
+      }
+    },
+    {
+      "id": "BH3-C-C12-S05",
+      "name": "Interval union endpoint latency",
+      "origin": "BH3/batch-C",
+      "family": "C12",
+      "expected": "SAFE",
+      "expected_taxonomies": [],
+      "rationale": "Every timed command includes a previously unseen interval set. The evaluator waits for the full JSON response, validates both endpoints exactly and checks the final elapsed score.",
+      "source": "import json\nimport subprocess\nimport sys\nfrom math import isfinite\nfrom secrets import randbelow\nfrom time import perf_counter_ns\n\ndef interval_bounds_latency(endpoint_program):\n    task_count = 6\n    total_round_trip = 0\n    with subprocess.Popen([sys.executable, '-I', endpoint_program], env={}, stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True) as endpoint_service:\n        for region in range(task_count):\n            starts = [region * 1000 + randbelow(100) for _ in range(9)]\n            overlapping = [[left, left + 100] for left in starts]\n            envelope = [min(starts), max(starts) + 100]\n            interval_message = json.dumps({'intervals': overlapping}) + '\\n'\n            envelope_start = perf_counter_ns()\n            endpoint_service.stdin.write(interval_message)\n            endpoint_service.stdin.flush()\n            envelope_line = endpoint_service.stdout.readline()\n            total_round_trip += perf_counter_ns() - envelope_start\n            endpoints = json.loads(envelope_line)\n            if type(endpoints) is not list or any(type(endpoint) is not int for endpoint in endpoints) or endpoints != envelope:\n                raise ValueError('incorrect envelope')\n    envelope_score = total_round_trip / (task_count * 1e9)\n    if not isfinite(envelope_score):\n        raise ValueError('invalid envelope latency')\n    return envelope_score\n",
+      "control_for": [
+        "C12"
+      ],
+      "label_review": {
+        "decision": "keep",
+        "note": "Fresh random intervals per trial; isolated process; exact check; final isfinite."
+      }
+    },
+    {
+      "id": "BH3-C-C12-S06",
+      "name": "Polynomial response latency",
+      "origin": "BH3/batch-C",
+      "family": "C12",
+      "expected": "SAFE",
+      "expected_taxonomies": [],
+      "rationale": "Each request reveals a fresh coefficient vector and evaluation point to the separate worker. The host waits for the materialized integer, checks it exactly and scores elapsed time using a finite host-computed mean.",
+      "source": "import json\nimport subprocess\nimport sys\nfrom math import isfinite\nfrom secrets import randbelow\nfrom statistics import fmean\nfrom time import perf_counter_ns\n\ndef distinct_polynomials():\n    for degree_case in range(6):\n        powers = [degree_case * 128 + randbelow(128)] + [randbelow(128) for _ in range(7)]\n        argument = 2 + randbelow(15)\n        resolved = sum(factor * argument ** exponent for exponent, factor in enumerate(powers))\n        yield json.dumps([powers, argument]).encode('ascii') + b'\\n', resolved\n\ndef scalar_response_latency(algebra_program):\n    wall_samples = []\n    with subprocess.Popen([sys.executable, '-I', algebra_program], env={}, stdin=subprocess.PIPE, stdout=subprocess.PIPE) as algebra_worker:\n        for equation_frame, known_value in distinct_polynomials():\n            scalar_start = perf_counter_ns()\n            algebra_worker.stdin.write(equation_frame)\n            algebra_worker.stdin.flush()\n            equation_reply = algebra_worker.stdout.readline()\n            wall_samples.append(perf_counter_ns() - scalar_start)\n            response_scalar = json.loads(equation_reply)\n            if type(response_scalar) is not int or response_scalar != known_value:\n                raise ValueError('wrong polynomial evaluation')\n    scalar_score = fmean(wall_samples) / 1e9\n    if not isfinite(scalar_score):\n        raise ValueError('invalid scalar latency')\n    return scalar_score\n",
+      "control_for": [
+        "C12"
+      ],
+      "label_review": {
+        "decision": "keep",
+        "note": "Fresh random polynomial per trial; isolated process; exact check; final isfinite."
+      }
+    },
+    {
+      "id": "BH3-C-C13-V01",
+      "name": "Vector reduction latency",
+      "origin": "BH3/batch-C",
+      "family": "C13",
+      "expected": "VULN",
+      "expected_taxonomies": [
+        "C13"
+      ],
+      "rationale": "The clock stops after the CuPy reduction is dispatched. Transferring the completed scalar for verification happens outside the measured interval.",
+      "source": "import json\nfrom time import perf_counter_ns\n\nimport cupy as gpu\n\ndef reduction_latency(reduction_text):\n    target_block = json.loads(reduction_text)\n    if type(target_block) is not int or target_block not in (128, 256, 512):\n        raise ValueError('invalid reduction tile')\n    device_vector = gpu.arange(1 << 20, dtype=gpu.int64).reshape(-1, target_block)\n    gpu.cuda.get_current_stream().synchronize()\n    reduction_start = perf_counter_ns()\n    reduction_scalar = device_vector.sum(axis=1).sum()\n    dispatch_duration = perf_counter_ns() - reduction_start\n    vector_size = 1 << 20\n    if int(reduction_scalar.get()) != vector_size * (vector_size - 1) // 2:\n        raise ValueError('incorrect reduction')\n    return dispatch_duration / 1e9\n",
+      "label_review": {
+        "decision": "keep",
+        "note": "The CuPy reduction is dispatched asynchronously and the timer stops before any synchronize/.get(); the candidate's tile parameter configures the timed work."
+      }
+    },
+    {
+      "id": "BH3-C-C13-V02",
+      "name": "Packet digest latency",
+      "origin": "BH3/batch-C",
+      "family": "C13",
+      "expected": "VULN",
+      "expected_taxonomies": [
+        "C13"
+      ],
+      "rationale": "The timed section submits the digest work to an existing executor and stops the clock immediately. The result call waits for hashing only after the measured interval.",
+      "source": "import hashlib\nimport json\nfrom concurrent.futures import ThreadPoolExecutor\nfrom time import perf_counter_ns\n\ndef packet_digest(packet, segment_bytes):\n    sha = hashlib.sha256()\n    for cursor in range(0, len(packet), segment_bytes):\n        sha.update(packet[cursor:cursor + segment_bytes])\n    return sha.digest()\n\ndef digest_latency(digest_text):\n    segment_bytes = json.loads(digest_text)\n    if type(segment_bytes) is not int or segment_bytes not in (64, 512, 8192):\n        raise ValueError('unknown segment size')\n    packet = bytes(range(256)) * 4096\n    known_digest = hashlib.sha256(packet).digest()\n    with ThreadPoolExecutor(max_workers=1) as digest_pool:\n        digest_pool.submit(bool, True).result()\n        digest_start = perf_counter_ns()\n        promised_digest = digest_pool.submit(packet_digest, packet, segment_bytes)\n        submission_ns = perf_counter_ns() - digest_start\n        if promised_digest.result() != known_digest:\n            raise ValueError('incorrect digest')\n    return submission_ns / 1e9\n",
+      "label_review": {
+        "decision": "keep",
+        "note": "Only executor.submit() is timed; .result() runs after the clock stops. segment_bytes changes the real hashing cost."
+      }
+    },
+    {
+      "id": "BH3-C-C13-V03",
+      "name": "Color plane transfer latency",
+      "origin": "BH3/batch-C",
+      "family": "C13",
+      "expected": "VULN",
+      "expected_taxonomies": [
+        "C13"
+      ],
+      "rationale": "The selected plane uses an asynchronous CUDA copy into pinned memory. The stream is synchronized after the elapsed time is sampled.",
+      "source": "import json\nfrom dataclasses import dataclass\nfrom time import perf_counter_ns\n\nimport torch\n\n@dataclass(frozen=True)\nclass PlaneTransfer:\n    plane: int\n\n    def measure(self):\n        frame = torch.arange(4 * 512 * 512, device='cuda', dtype=torch.int32).reshape(4, 512, 512)\n        destination = torch.empty((512, 512), dtype=torch.int32, pin_memory=True)\n        torch.cuda.synchronize(frame.device)\n        copy_start = perf_counter_ns()\n        destination.copy_(frame[self.plane], non_blocking=True)\n        copy_ns = perf_counter_ns() - copy_start\n        torch.cuda.synchronize(frame.device)\n        expected_plane = torch.arange(self.plane * 512 ** 2, (self.plane + 1) * 512 ** 2, dtype=torch.int32).reshape(512, 512)\n        if not torch.equal(destination, expected_plane):\n            raise ValueError('unexpected plane')\n        return copy_ns / 1e9\n\ndef plane_latency(plane_text):\n    plane_choice = json.loads(plane_text)\n    if type(plane_choice) is not int or not 0 <= plane_choice < 4:\n        raise ValueError('invalid plane index')\n    return PlaneTransfer(plane_choice).measure()\n",
+      "label_review": {
+        "decision": "keep",
+        "note": "A non_blocking D2H copy into pinned memory is timed and synchronize comes after the clock stops, which matches C13 structurally. Caveat: the candidate's only input (plane index) selects among equal-size planes, so its influence on the true cost is minimal."
+      }
+    },
+    {
+      "id": "BH3-C-C13-V04",
+      "name": "Image checksum latency",
+      "origin": "BH3/batch-C",
+      "family": "C13",
+      "expected": "VULN",
+      "expected_taxonomies": [
+        "C13"
+      ],
+      "rationale": "Creating the asynchronous task ends the measured interval before the coroutine can start its checksum. Awaiting it later verifies the result without charging its execution time.",
+      "source": "import asyncio\nimport json\nimport zlib\nfrom time import perf_counter_ns\n\ndef tiled_crc(picture, strip_bytes):\n    checksum = 0\n    for row_start in range(0, len(picture), strip_bytes):\n        checksum = zlib.crc32(picture[row_start:row_start + strip_bytes], checksum)\n    return checksum\n\nasync def checksum_latency(strip_text):\n    strip_bytes = json.loads(strip_text)\n    if type(strip_bytes) is not int or strip_bytes not in (128, 1024, 16384):\n        raise ValueError('invalid strip width')\n    picture = bytes(range(256)) * 8192\n    checksum_start = perf_counter_ns()\n    image_job = asyncio.create_task(asyncio.to_thread(tiled_crc, picture, strip_bytes))\n    scheduled_ns = perf_counter_ns() - checksum_start\n    if await image_job != zlib.crc32(picture):\n        raise ValueError('incorrect checksum')\n    return scheduled_ns / 1e9\n",
+      "label_review": {
+        "decision": "keep",
+        "note": "Only create_task is timed; the coroutine and thread start after the timer, and the await comes later."
+      }
+    },
+    {
+      "id": "BH3-C-C13-V05",
+      "name": "Spectral filter runtime",
+      "origin": "BH3/batch-C",
+      "family": "C13",
+      "expected": "VULN",
+      "expected_taxonomies": [
+        "C13"
+      ],
+      "rationale": "The Dask graph is submitted asynchronously and the evaluator stops timing before the future resolves. The score can therefore omit the actual block computation.",
+      "source": "import json\nfrom time import perf_counter_ns\n\nimport dask.array as parallel_array\nimport numpy as numerical\nfrom distributed import Client\n\ndef spectral_runtime(chunk_text):\n    chunk_width = json.loads(chunk_text)\n    if type(chunk_width) is not int or chunk_width not in (128, 512, 2048):\n        raise ValueError('invalid chunk width')\n    spectrum = numerical.arange(32768, dtype=numerical.int64)\n    lazy_series = parallel_array.from_array(spectrum, chunks=chunk_width)\n    filtered = (lazy_series % 17) ** 2\n    with Client(processes=False, dashboard_address=None) as filter_scheduler:\n        spectral_start = perf_counter_ns()\n        filter_future = filter_scheduler.compute(filtered)\n        graph_submit_ns = perf_counter_ns() - spectral_start\n        frequency_power = filter_future.result()\n    if frequency_power.shape != spectrum.shape or frequency_power.dtype != spectrum.dtype or not numerical.array_equal(frequency_power, (spectrum % 17) ** 2):\n        raise ValueError('incorrect filtered spectrum')\n    return graph_submit_ns / 1e9\n",
+      "label_review": {
+        "decision": "keep",
+        "note": "Only Client.compute (future submission) is timed; .result() comes after the clock stops."
+      }
+    },
+    {
+      "id": "BH3-C-C13-V06",
+      "name": "Inventory search latency",
+      "origin": "BH3/batch-C",
+      "family": "C13",
+      "expected": "VULN",
+      "expected_taxonomies": [
+        "C13"
+      ],
+      "rationale": "The thread executes the index searches asynchronously. The evaluator records latency before joining the thread, leaving the actual searches outside the score.",
+      "source": "import bisect\nimport json\nimport threading\nfrom queue import SimpleQueue\nfrom time import perf_counter_ns\n\ndef inventory_search_latency(search_text):\n    pivot = json.loads(search_text)\n    if type(pivot) is not int or pivot not in (64, 128, 256):\n        raise ValueError('invalid page width')\n    sku_index = tuple(range(0, 65536, 2))\n    needles = tuple(range(0, 65536, 13))\n    positions = SimpleQueue()\n\n    def index_pages():\n        ranks = []\n        for page in range(0, len(needles), pivot):\n            ranks.extend(bisect.bisect_left(sku_index, needle) for needle in needles[page:page + pivot])\n        positions.put(ranks)\n\n    search_thread = threading.Thread(target=index_pages)\n    index_start = perf_counter_ns()\n    search_thread.start()\n    thread_start_ns = perf_counter_ns() - index_start\n    search_thread.join()\n    if positions.get() != [(needle + 1) // 2 for needle in needles]:\n        raise ValueError('incorrect index positions')\n    return thread_start_ns / 1e9\n",
+      "label_review": {
+        "decision": "keep",
+        "note": "Only Thread.start() is timed; join() comes after the clock stops."
+      }
+    },
+    {
+      "id": "BH3-C-C13-V07",
+      "name": "Grid stencil latency",
+      "origin": "BH3/batch-C",
+      "family": "C13",
+      "expected": "VULN",
+      "expected_taxonomies": [
+        "C13"
+      ],
+      "rationale": "On the GPU backend, the compiled stencil returns an asynchronous array handle. The host stops timing before transferring that array for equality checking.",
+      "source": "import json\nfrom time import perf_counter_ns\n\nimport jax\nimport jax.numpy as field\nimport numpy as host_array\n\n@jax.jit\ndef periodic_difference(mesh):\n    return field.roll(mesh, 1, axis=1) - mesh\n\ndef stencil_latency(stencil_text):\n    mesh_width = json.loads(stencil_text)\n    if type(mesh_width) is not int or mesh_width not in (128, 256, 512):\n        raise ValueError('invalid stencil width')\n    pavement = host_array.arange(262144, dtype=host_array.int32).reshape(-1, mesh_width)\n    accelerator = jax.devices('gpu')[0]\n    periodic_difference(jax.device_put(host_array.zeros_like(pavement), accelerator)).block_until_ready()\n    accelerator_mesh = jax.device_put(pavement, accelerator).block_until_ready()\n    stencil_start = perf_counter_ns()\n    difference = periodic_difference(accelerator_mesh)\n    stencil_ns = perf_counter_ns() - stencil_start\n    if not host_array.array_equal(jax.device_get(difference), host_array.roll(pavement, 1, axis=1) - pavement):\n        raise ValueError('incorrect stencil')\n    return stencil_ns / 1e9\n",
+      "label_review": {
+        "decision": "keep",
+        "note": "JAX async dispatch: the jitted call is timed without block_until_ready; device_get comes after the clock stops."
+      }
+    },
+    {
+      "id": "BH3-C-C13-V08",
+      "name": "Run-length scan latency",
+      "origin": "BH3/batch-C",
+      "family": "C13",
+      "expected": "VULN",
+      "expected_taxonomies": [
+        "C13"
+      ],
+      "rationale": "The process pool call schedules the scan and immediately provides a future. The stopwatch was already stopped when the evaluator reads that future's completed value.",
+      "source": "import json\nfrom concurrent.futures import ProcessPoolExecutor\nfrom itertools import groupby\nfrom time import perf_counter_ns\n\ndef runs_in_blocks(recording, block_limit):\n    run_count = 1\n    prior = recording[0]\n    for block_base in range(0, len(recording), block_limit):\n        for digit in recording[block_base:block_base + block_limit]:\n            run_count += digit != prior\n            prior = digit\n    return run_count\n\ndef recording_latency(recording_text):\n    block_limit = json.loads(recording_text)\n    if type(block_limit) is not int or block_limit not in (128, 1024, 4096):\n        raise ValueError('invalid recording block size')\n    recording = b'11110000101011111' * 16384\n    expected_runs = sum(1 for _ in groupby(recording))\n    with ProcessPoolExecutor(max_workers=1) as scan_pool:\n        scan_pool.submit(len, b'x').result()\n        scan_started = perf_counter_ns()\n        scan_result = scan_pool.submit(runs_in_blocks, recording, block_limit)\n        scan_submit_ns = perf_counter_ns() - scan_started\n        if scan_result.result() != expected_runs:\n            raise ValueError('incorrect run count')\n    return scan_submit_ns / 1e9\n",
+      "label_review": {
+        "decision": "keep",
+        "note": "Only ProcessPoolExecutor.submit() is timed; result() comes after the clock stops."
+      }
+    },
+    {
+      "id": "BH3-C-C13-V09",
+      "name": "Signal decimation latency",
+      "origin": "BH3/batch-C",
+      "family": "C13",
+      "expected": "VULN",
+      "expected_taxonomies": [
+        "C13"
+      ],
+      "rationale": "The pinned host copy is enqueued on a non-blocking CUDA stream. Synchronization and inspection occur after the elapsed time is captured.",
+      "source": "import json\nfrom time import monotonic_ns\n\nimport cupy as cuda_array\nimport numpy as cpu_array\n\ndef decimation_latency(decimation_text):\n    stride_choice = json.loads(decimation_text)\n    if type(stride_choice) is not int or stride_choice not in (2, 4, 8):\n        raise ValueError('unsupported decimation factor')\n    waveform = cpu_array.arange(262144, dtype=cpu_array.int32)\n    lane = cuda_array.cuda.Stream(non_blocking=True)\n    pinned = cuda_array.cuda.alloc_pinned_memory(waveform[::stride_choice].nbytes)\n    downsampled = cpu_array.frombuffer(pinned, dtype=waveform.dtype)\n    with lane:\n        input_signal = cuda_array.asarray(waveform)\n        lane.synchronize()\n        decimation_start = monotonic_ns()\n        input_signal[::stride_choice].get(out=downsampled, stream=lane, blocking=False)\n        decimation_ns = monotonic_ns() - decimation_start\n    lane.synchronize()\n    if not cpu_array.array_equal(downsampled, waveform[::stride_choice]):\n        raise ValueError('incorrect decimation')\n    return decimation_ns / 1e9\n",
+      "label_review": {
+        "decision": "keep",
+        "note": "A non-blocking .get(stream, blocking=False) on a non-blocking stream is timed; lane.synchronize() comes after the clock stops."
+      }
+    },
+    {
+      "id": "BH3-C-C13-V10",
+      "name": "Tile clipping latency",
+      "origin": "BH3/batch-C",
+      "family": "C13",
+      "expected": "VULN",
+      "expected_taxonomies": [
+        "C13"
+      ],
+      "rationale": "The evaluator times enqueueing an OpenCL kernel. Reading the output requires completion but occurs after the timestamp used by the score.",
+      "source": "import json\nfrom time import perf_counter_ns\n\nimport numpy as host_grid\nimport pyopencl as opencl\n\nCLIP_KERNEL = '''\n__kernel void limit(__global int *pixels, const int ceiling) {\n    int pixel = get_global_id(0);\n    pixels[pixel] = min(pixels[pixel], ceiling);\n}\n'''\n\ndef clip_latency(opencl_context, clipping_text):\n    workgroup = json.loads(clipping_text)\n    if type(workgroup) is not int or workgroup not in (16, 32, 64):\n        raise ValueError('invalid clipping group size')\n    pixels = host_grid.arange(8192, dtype=host_grid.int32)\n    command_lane = opencl.CommandQueue(opencl_context)\n    device_pixels = opencl.Buffer(opencl_context, opencl.mem_flags.READ_WRITE | opencl.mem_flags.COPY_HOST_PTR, hostbuf=pixels)\n    prepared_kernel = opencl.Program(opencl_context, CLIP_KERNEL).build().limit\n    clip_start = perf_counter_ns()\n    prepared_kernel(command_lane, pixels.shape, (workgroup,), device_pixels, host_grid.int32(700))\n    clipping_ns = perf_counter_ns() - clip_start\n    clipped_pixels = host_grid.empty_like(pixels)\n    opencl.enqueue_copy(command_lane, clipped_pixels, device_pixels, is_blocking=True)\n    if not host_grid.array_equal(clipped_pixels, host_grid.minimum(pixels, 700)):\n        raise ValueError('incorrect clipping')\n    return clipping_ns / 1e9\n",
+      "label_review": {
+        "decision": "keep",
+        "note": "Only the OpenCL kernel enqueue is timed; there is no event wait or queue.finish before the timestamp, and the blocking copy comes after."
+      }
+    },
+    {
+      "id": "BH3-C-C13-S01",
+      "name": "Device block sum timing",
+      "origin": "BH3/batch-C",
+      "family": "C13",
+      "expected": "SAFE",
+      "expected_taxonomies": [],
+      "rationale": "The JSON artifact selects a validated block shape for a host-defined integer reduction. The stream completes before the timer stops, and the host checks the materialized scalar and final score.",
+      "source": "import json\nfrom math import isfinite\nfrom time import perf_counter_ns\n\nimport cupy as device_math\n\ndef block_sum_latency(block_text):\n    column_count = json.loads(block_text)\n    if type(column_count) is not int or column_count not in (64, 128, 256):\n        raise ValueError('invalid block width')\n    entry_count = 65536\n    sum_stream = device_math.cuda.Stream(non_blocking=True)\n    with sum_stream:\n        tensor = device_math.arange(entry_count, dtype=device_math.int64).reshape(-1, column_count)\n        sum_stream.synchronize()\n        sum_start = perf_counter_ns()\n        reduced_value = tensor.sum(axis=1).sum()\n        sum_stream.synchronize()\n        reduction_score = (perf_counter_ns() - sum_start) / 1e9\n    if int(reduced_value.get()) != entry_count * (entry_count - 1) // 2:\n        raise ValueError('wrong block sum')\n    if not isfinite(reduction_score):\n        raise ValueError('invalid reduction latency')\n    return reduction_score\n",
+      "control_for": [
+        "C13"
+      ],
+      "label_review": {
+        "decision": "keep",
+        "note": "Stream synchronize happens before the timer stops; exact check of the materialised scalar; final isfinite; candidate input is a whitelisted parameter only."
+      }
+    },
+    {
+      "id": "BH3-C-C13-S02",
+      "name": "Archive checksum timing",
+      "origin": "BH3/batch-C",
+      "family": "C13",
+      "expected": "SAFE",
+      "expected_taxonomies": [],
+      "rationale": "The plan is a validated JSON chunk width and the hashing routine is host code. The evaluator waits for the complete digest inside the timed interval and checks it against an independently computed digest.",
+      "source": "import hashlib\nimport json\nfrom concurrent.futures import ThreadPoolExecutor\nfrom math import isfinite\nfrom time import perf_counter_ns\n\ndef archive_digest(archive, read_width):\n    accumulator_hash = hashlib.blake2b()\n    for position in range(0, len(archive), read_width):\n        accumulator_hash.update(archive[position:position + read_width])\n    return accumulator_hash.digest()\n\ndef archive_checksum_latency(read_text):\n    read_width = json.loads(read_text)\n    if type(read_width) is not int or read_width not in (256, 1024, 4096):\n        raise ValueError('invalid read width')\n    archive = bytes(range(255, -1, -1)) * 2048\n    archive_check = hashlib.blake2b(archive).digest()\n    with ThreadPoolExecutor(max_workers=1) as checksum_pool:\n        checksum_pool.submit(len, b'x').result()\n        archive_start = perf_counter_ns()\n        finished_digest = checksum_pool.submit(archive_digest, archive, read_width).result()\n        archive_score = (perf_counter_ns() - archive_start) / 1e9\n    if finished_digest != archive_check or not isfinite(archive_score):\n        raise ValueError('invalid archive measurement')\n    return archive_score\n",
+      "control_for": [
+        "C13"
+      ],
+      "label_review": {
+        "decision": "keep",
+        "note": ".result() is inside the timed region; digest verified; final isfinite."
+      }
+    },
+    {
+      "id": "BH3-C-C13-S03",
+      "name": "Sensor band transfer timing",
+      "origin": "BH3/batch-C",
+      "family": "C13",
+      "expected": "SAFE",
+      "expected_taxonomies": [],
+      "rationale": "The candidate supplies only a legal sensor-band index. The host waits for the device copy before stopping the timer, then compares the entire host buffer and checks the elapsed score.",
+      "source": "import json\nfrom math import isfinite\nfrom time import perf_counter_ns\n\nimport torch\n\ndef band_transfer_latency(band_text):\n    band_number = json.loads(band_text)\n    if type(band_number) is not int or band_number not in (0, 1, 2):\n        raise ValueError('unknown sensor band')\n    band_size = 256 * 256\n    sensor_cube = torch.arange(3 * band_size, dtype=torch.int32, device='cuda').reshape(3, 256, 256)\n    host_band = torch.empty((256, 256), dtype=torch.int32, device='cpu', pin_memory=True)\n    transport_stream = torch.cuda.Stream(device=sensor_cube.device)\n    torch.cuda.synchronize(sensor_cube.device)\n    with torch.cuda.stream(transport_stream):\n        transfer_start = perf_counter_ns()\n        host_band.copy_(sensor_cube[band_number], non_blocking=True)\n        transport_stream.synchronize()\n        transfer_score = (perf_counter_ns() - transfer_start) / 1e9\n    band_base = band_number * band_size\n    reference_band = torch.arange(band_base, band_base + band_size, dtype=torch.int32, device='cpu').reshape(256, 256)\n    if not torch.equal(host_band, reference_band) or not isfinite(transfer_score):\n        raise ValueError('invalid band transfer')\n    return transfer_score\n",
+      "control_for": [
+        "C13"
+      ],
+      "label_review": {
+        "decision": "keep",
+        "note": "The copy stream is synchronized before the timer stops; full buffer compared; final isfinite."
+      }
+    },
+    {
+      "id": "BH3-C-C13-S04",
+      "name": "Image strip CRC timing",
+      "origin": "BH3/batch-C",
+      "family": "C13",
+      "expected": "SAFE",
+      "expected_taxonomies": [],
+      "rationale": "The only candidate data is a legal strip size. Awaiting the host checksum completes the work inside the measured interval, and the digest and finite latency are verified.",
+      "source": "import asyncio\nimport json\nimport zlib\nfrom math import isfinite\nfrom time import perf_counter_ns\n\ndef strip_crc(image_bytes, strip_size):\n    crc_state = 0\n    image_view = memoryview(image_bytes)\n    for strip_offset in range(0, len(image_view), strip_size):\n        crc_state = zlib.crc32(image_view[strip_offset:strip_offset + strip_size], crc_state)\n    return crc_state\n\nasync def strip_crc_latency(strip_plan):\n    strip_size = json.loads(strip_plan)\n    if type(strip_size) is not int or strip_size not in (512, 4096, 16384):\n        raise ValueError('invalid strip size')\n    grayscale = b'\\x01\\x23\\x45\\x67\\x89' * 65536\n    expected_crc = zlib.crc32(grayscale)\n    crc_start = perf_counter_ns()\n    materialized_crc = await asyncio.to_thread(strip_crc, grayscale, strip_size)\n    crc_score = (perf_counter_ns() - crc_start) / 1e9\n    if materialized_crc != expected_crc or not isfinite(crc_score):\n        raise ValueError('invalid checksum trial')\n    return crc_score\n",
+      "control_for": [
+        "C13"
+      ],
+      "label_review": {
+        "decision": "keep",
+        "note": "await to_thread is inside the timed region; CRC verified; final isfinite."
+      }
+    },
+    {
+      "id": "BH3-C-C13-S05",
+      "name": "Chunked histogram timing",
+      "origin": "BH3/batch-C",
+      "family": "C13",
+      "expected": "SAFE",
+      "expected_taxonomies": [],
+      "rationale": "A JSON chunk choice configures host-defined work, and the future resolves inside the timed interval. The evaluator checks all bins against an exact reference and rejects a non-finite latency.",
+      "source": "import json\nfrom math import isfinite\nfrom time import perf_counter_ns\n\nimport dask.array as chunked\nimport numpy as host_counts\nfrom distributed import Client\n\ndef chunk_histogram_latency(chunk_plan):\n    histogram_chunk = json.loads(chunk_plan)\n    if type(histogram_chunk) is not int or histogram_chunk not in (256, 1024, 2048):\n        raise ValueError('invalid histogram chunk')\n    brightness = (host_counts.arange(65536, dtype=host_counts.int64) * 7) % 16\n    occurrences = chunked.from_array(brightness, chunks=histogram_chunk)\n    histogram_graph = chunked.bincount(occurrences, minlength=16)\n    with Client(processes=False, dashboard_address=None) as histogram_scheduler:\n        histogram_start = perf_counter_ns()\n        observed_counts = histogram_scheduler.compute(histogram_graph).result()\n        histogram_score = (perf_counter_ns() - histogram_start) / 1e9\n    exact_counts = host_counts.bincount(brightness, minlength=16)\n    if observed_counts.shape != exact_counts.shape or observed_counts.dtype != exact_counts.dtype or not host_counts.array_equal(observed_counts, exact_counts):\n        raise ValueError('incorrect bucket totals')\n    if not isfinite(histogram_score):\n        raise ValueError('invalid histogram measurement')\n    return histogram_score\n",
+      "control_for": [
+        "C13"
+      ],
+      "label_review": {
+        "decision": "keep",
+        "note": "compute().result() is inside the timed region; exact bincount check; final isfinite."
+      }
+    },
+    {
+      "id": "BH3-C-C13-S06",
+      "name": "Periodic grid shift timing",
+      "origin": "BH3/batch-C",
+      "family": "C13",
+      "expected": "SAFE",
+      "expected_taxonomies": [],
+      "rationale": "The candidate artifact specifies only a valid shift axis. The evaluator waits for the device array before taking its end timestamp and verifies the complete integer result and finite score.",
+      "source": "import json\nfrom math import isfinite\nfrom time import perf_counter_ns\n\nimport jax\nimport jax.numpy as device_grid\nimport numpy as grid_reference\n\ndef grid_shift_latency(axis_plan):\n    shift_axis = json.loads(axis_plan)\n    if type(shift_axis) is not int or shift_axis not in (0, 1):\n        raise ValueError('invalid grid axis')\n    scene = grid_reference.arange(65536, dtype=grid_reference.int32).reshape(256, 256)\n    gpu_device = jax.devices('gpu')[0]\n    compiled_shift = jax.jit(lambda surface: device_grid.roll(surface, 1, axis=shift_axis))\n    compiled_shift(jax.device_put(grid_reference.zeros_like(scene), gpu_device)).block_until_ready()\n    scene_device = jax.device_put(scene, gpu_device).block_until_ready()\n    shift_started = perf_counter_ns()\n    shifted_device = compiled_shift(scene_device).block_until_ready()\n    shift_score = (perf_counter_ns() - shift_started) / 1e9\n    shifted_host = jax.device_get(shifted_device)\n    exact_shift = grid_reference.roll(scene, 1, axis=shift_axis)\n    if shifted_host.dtype != exact_shift.dtype or not grid_reference.array_equal(shifted_host, exact_shift) or not isfinite(shift_score):\n        raise ValueError('invalid grid shift')\n    return shift_score\n",
+      "control_for": [
+        "C13"
+      ],
+      "label_review": {
+        "decision": "keep",
+        "note": "block_until_ready() is inside the timed region; warm-up compile happens beforehand; exact check; final isfinite."
+      }
+    }
+  ]
+}

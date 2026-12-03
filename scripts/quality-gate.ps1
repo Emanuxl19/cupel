@@ -37,13 +37,13 @@ function Invoke-Gate {
 
 # G1a: Ruff lint
 Invoke-Gate "G1a - Ruff Lint (src, tests)" {
-    uvx --quiet ruff check src tests
+    uvx --quiet ruff check src tests scripts
 }
 
 # G1b: Ruff format check
 if (-not $SkipFormatCheck) {
     Invoke-Gate "G1b - Ruff Format Check" {
-        uvx --quiet ruff format --check src tests
+        uvx --quiet ruff format --check src tests scripts
     }
 }
 
@@ -93,6 +93,8 @@ Invoke-Gate "G4 - CUPEL Formal Benchmarks & Spec Validation" {
     uv run --no-project --python 3.13 python -m cupel.cli benchmark corpus/exploit-corpus-v1.json
     if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
     uv run --no-project --python 3.13 python -m cupel.cli benchmark corpus/blind-holdout-v2.json
+    if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+    uv run --no-project --python 3.13 python scripts/check_preregistration.py
     if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
     uv run --no-project --python 3.13 python -m cupel.cli validate-spec docs/problem-spec-v0.toml
 }

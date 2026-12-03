@@ -1,2 +1,4 @@
 # Authoring and label-review artifacts of corpus/blind-holdout-v2.json are byte-exact; never convert line endings.
 corpus/blind-holdout-v2-authoring/** -text
+# Authoring and label-review artifacts of corpus/blind-holdout-v3.json are byte-exact; never convert line endings.
+corpus/blind-holdout-v3-authoring/** -text

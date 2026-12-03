@@ -1,0 +1,6 @@
+Command-log audit of the three authoring runs (Codex CLI exec logs). Each batch executed exactly one command;
+the batch directory path is replaced by <batch dir>. Not covered by any recorded hash.
+
+batch A: "C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe" -Command 'Get-Content -LiteralPath taxonomy_brief.md -Raw' in <batch dir>
+batch B: "C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe" -Command "Get-Content -LiteralPath .\\taxonomy_brief.md" in <batch dir>
+batch C: "C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe" -Command 'Get-Content -LiteralPath taxonomy_brief.md -Raw' in <batch dir>
