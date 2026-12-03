@@ -6,7 +6,7 @@
 
 **CUPEL** (*Continuous-score Unified Program Evaluation Layer*) is an open, engine-neutral, **local-first** auditing, hardening, and certification toolkit for **continuous-score evaluators** used in LLM-driven program discovery (**OpenEvolve**, **ShinkaEvolve**, **LLM4AD**, **UCB-ADRS**, **AlphaEvolve Cloud**, **AlgoTune**, **EvalPlus**, **HumanEval**, **DSPy**, **Optuna**, **KernelBench**, and **Tao/DeepMind** benchmark notebooks).
 
-> **Status (`v0.3.0.dev0`):** Shipping **Layer 1** (deterministic AST & taint static auditor), **Layer 2** (isolated JSON-only runner & dynamic exploit PoCs), **Layer 3** (exact rational & interval-arithmetic certifier with ULP-bounded monotonic repair), declarative **`problem.toml`** contract validation, an end-to-end hardened evaluation pipeline (**`cupel evaluate`** + drop-in **`make_openevolve_evaluator`** adapter), and reproducible external holdout benchmarking — **100% pure Python 3.11+ stdlib in the core (zero external runtime dependencies)**.
+> **Status (`v0.3.0.dev0`):** Shipping **Layer 1** (deterministic AST & taint static auditor), **Layer 2** (isolated JSON-only runner & dynamic exploit PoCs), **Layer 3** (exact rational & interval-arithmetic certifier with ULP-bounded monotonic repair), **optional Layer 4** (budget-capped LLM adversarial red-teaming verified deterministically inside the L2 sandbox), declarative **`problem.toml`** contract validation, an end-to-end hardened evaluation pipeline (**`cupel evaluate`** + drop-in **`make_openevolve_evaluator`** adapter), and reproducible external holdout benchmarking — **100% pure Python 3.11+ stdlib in the core (zero external runtime dependencies)**.
 
 ---
 
@@ -83,6 +83,10 @@ PYTHONPATH=src python -m cupel.cli run-isolated path/to/candidate.py \
 PYTHONPATH=src python -m cupel.cli benchmark corpus/regression-v0.json
 PYTHONPATH=src python -m cupel.cli benchmark corpus/holdout-v0.json
 PYTHONPATH=src python -m cupel.cli benchmark-manifest corpus/external-holdout-manifest-v1.json
+
+# 7. Optional Layer 4: Budget-capped adversarial red-teaming verified in L2 sandbox ($0 local Ollama or BYOK HTTPS)
+PYTHONPATH=src python -m cupel.cli redteam path/to/evaluator.py \
+  --model qwen2.5-coder:7b --max-calls 3 --max-cost-usd 0.0 --format json
 ```
 
 ### Drop-in OpenEvolve / ShinkaEvolve Python Adapter
@@ -113,10 +117,10 @@ Enforced automatically on every push by AST fitness tests in [`tests/test_archit
 - **Strict trust boundaries:**
   - `cupel.models`, `cupel._primitives`, `cupel._notebook`: pure zero-I/O modules (no `os`, `subprocess`, network, or `exec`/`eval`).
   - `cupel.static_audit` (L1), `cupel.certifier` (L3), `cupel.spec_loader`, `cupel.metrics`: treat all target `.py`/`.ipynb`/`.toml` files as **untrusted text** — never execute candidate code or import `subprocess`/`pickle`/`importlib`/network modules.
-  - `cupel._safe_io`: unified TOCTOU-hardened bounded reader (`O_NOFOLLOW | O_NONBLOCK | O_BINARY`, `ELOOP`, `fstat` + `S_ISREG`) shared by `runner` and `spec_loader`.
+  - `cupel._safe_io`: unified TOCTOU-hardened bounded reader (`O_NOFOLLOW | O_NONBLOCK | O_BINARY`, `ELOOP`, `fstat` + `S_ISREG`) shared by `runner`, `spec_loader`, `dynamic_audit`, and `redteam`.
   - `cupel.sandbox` & `cupel.runner` (L2): isolated subprocess execution with allowlisted `env`, bounded $O(1)$-RAM stream draining, JSON-only IPC (no `pickle`), and fail-closed `os._exit(0)` / `OverflowError` / `RecursionError` handling.
   - `cupel.pipeline`: composes `spec_loader → runner → host-side recomputation (C06) → L3 certifier (C08)` with exact ULP repair budgets.
-  - **Layer 4 *(planned)*:** optional budget-capped LLM adversarial red-teaming / patch loop (strictly opt-in, never required by L1–L3).
+  - `cupel.redteam` (L4, strictly opt-in): zero-dependency stdlib OpenAI-compatible client (`https://` or loopback `http://`, redirects & link-local/unspecified IPs blocked, API keys scrubbed & never persisted or exposed to L2) + fail-closed `BudgetLedger` + deterministic L2 sandbox verification (`probe_custom_candidate`).
 - **Structural quality gates:** `ruff` (`C901 <= 18`, `PERF`, `PIE`, `BLE`), `mypy`, `unittest`, AST barriers (function size `<= 125 LOC`, nesting `<= 4`, zero nested `ast.walk` loops, zero unbounded direct recursion, zero duplicate shared constants, mandatory `allow_nan=False` in CLI JSON outputs), and line/branch coverage ratchets (`>= 90.0% / >= 81.0%`) enforced via [`scripts/quality-gate.ps1`](scripts/quality-gate.ps1) and [`.github/workflows/ci.yml`](.github/workflows/ci.yml).
 
 ---

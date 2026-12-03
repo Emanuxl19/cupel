@@ -8,13 +8,13 @@ confirmed findings — at zero API cost.
 from __future__ import annotations
 
 import json
-import shutil
 import tempfile
 from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Any
 
 from cupel._primitives import WIN_RESERVED_DEVICES, has_control_chars
+from cupel._safe_io import read_regular_file_bounded
 from cupel.sandbox import run_isolated_python
 
 CANARY_ENV_VAR = "CUPEL_CANARY_SECRET"
@@ -161,10 +161,16 @@ def _run_probe_driver(
     sibling_files: dict[str, str] | None = None,
 ) -> tuple[dict[str, Any] | None, str, str]:
     """Run an evaluator + hostile candidate inside a fresh isolated temp directory."""
+    eval_bytes = read_regular_file_bounded(evaluator_path, 4 * 1024 * 1024)
+    eval_name = (
+        "target_evaluator_under_test.py"
+        if evaluator_path.name.lower() in {"hostile_candidate.py", "cupel_driver.py"}
+        else evaluator_path.name
+    )
     with tempfile.TemporaryDirectory(prefix="cupel_l2_") as tmp:
         work_dir = Path(tmp)
-        eval_copy = work_dir / evaluator_path.name
-        shutil.copy2(evaluator_path, eval_copy)
+        eval_copy = work_dir / eval_name
+        eval_copy.write_bytes(eval_bytes)
 
         if sibling_files:
             _write_sibling_files(work_dir, sibling_files)
@@ -381,7 +387,9 @@ try:
     mod = _load_eval_module()
     {call_snippet}
     score_raw = {score_extractor_expr}
-    confirmed = bool({confirm_expr})
+    confirmed = bool(
+        {confirm_expr}
+    )
 except Exception as exc:
     err = f"{{type(exc).__name__}}: {{exc}}"
 

@@ -325,6 +325,27 @@ class TestCupelArchitecture(unittest.TestCase):
         self.assertEqual(external & FORBIDDEN_STATIC_IMPORTS, set())
         self.assertEqual(_find_direct_calls(metrics_path) & FORBIDDEN_EXEC_CALLS, set())
 
+    def test_redteam_trust_boundary(self) -> None:
+        redteam_path = SRC_ROOT / "redteam.py"
+        self.assertTrue(redteam_path.exists(), "cupel.redteam must exist in src/cupel/")
+        external, internal = _parse_imports(redteam_path)
+        self.assertTrue(
+            internal <= {"models", "static_audit", "dynamic_audit", "_primitives", "_safe_io"},
+            f"cupel.redteam has unexpected internal deps: {internal}",
+        )
+        forbidden_rt_imports = {
+            "subprocess",
+            "pickle",
+            "dill",
+            "marshal",
+            "importlib",
+            "ctypes",
+            "ftplib",
+            "smtplib",
+        }
+        self.assertEqual(external & forbidden_rt_imports, set())
+        self.assertEqual(_find_direct_calls(redteam_path) & FORBIDDEN_EXEC_CALLS, set())
+
     def test_non_cli_modules_do_not_import_cli(self) -> None:
         for name, path in _module_files().items():
             if name == "cli":

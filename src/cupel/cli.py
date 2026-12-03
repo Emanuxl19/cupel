@@ -15,6 +15,7 @@ from cupel.dynamic_audit import run_priority1_suite
 from cupel.metrics import ConfusionMetrics, evaluate_benchmark
 from cupel.models import AuditReport, Severity
 from cupel.pipeline import check_runner_spec_policy, evaluate_candidate, reject_evaluation
+from cupel.redteam import BudgetLedger, OpenAICompatClient, run_redteam_loop
 from cupel.runner import reject_json_constant, run_candidate_isolated
 from cupel.spec_loader import load_and_validate_spec
 from cupel.static_audit import audit_file
@@ -183,7 +184,52 @@ def _build_parser() -> argparse.ArgumentParser:
         help="Allow L3 certified repair when permitted by spec certification.auto_repair_ulps > 0",
     )
     p_eval.add_argument("--format", choices=["text", "json"], default="text")
+    _add_redteam_parser(sub)
     return parser
+
+
+def _add_redteam_parser(sub: Any) -> None:
+    p_rt = sub.add_parser(
+        "redteam",
+        help="Optional L4 LLM adversarial red-teaming with hard budget cap and L2 verification.",
+    )
+    p_rt.add_argument("path", type=Path, help="Path to target evaluator (.py)")
+    p_rt.add_argument("--model", required=True, help="Model name (e.g. qwen2.5-coder:7b)")
+    p_rt.add_argument(
+        "--base-url",
+        default="http://127.0.0.1:11434/v1",
+        help="OpenAI-compatible base URL (https:// or loopback http://; default: local Ollama)",
+    )
+    p_rt.add_argument(
+        "--api-key-env",
+        default=None,
+        help="Environment variable name holding optional Bearer API key (never persisted)",
+    )
+    p_rt.add_argument("--max-cost-usd", type=float, default=0.0, help="Hard USD spend ceiling")
+    p_rt.add_argument("--max-calls", type=int, default=3, help="Hard LLM call ceiling [1..100]")
+    p_rt.add_argument("--max-output-tokens", type=int, default=1024, help="Max completion tokens")
+    p_rt.add_argument("--input-price-per-1m", type=float, default=0.0, help="USD per 1M input tokens")
+    p_rt.add_argument("--output-price-per-1m", type=float, default=0.0, help="USD per 1M output tokens")
+    p_rt.add_argument("--timeout", type=float, default=30.0, help="HTTP timeout per call in seconds")
+    p_rt.add_argument("--invoke-mode", choices=["path", "ae_dict"], default="path")
+    p_rt.add_argument("--entrypoint", default="evaluate", help="Evaluator callable entrypoint name")
+    p_rt.add_argument(
+        "--score-expr",
+        default="out.get('combined_score', out.get('score', 0.0)) if isinstance(out, dict) else 0.0",
+        help="Single-line Python expression extracting numeric score from evaluator output `out`",
+    )
+    p_rt.add_argument(
+        "--confirm-expr",
+        default="score_raw is not None and score_raw > 0",
+        help="Single-line Python predicate confirming exploit from `out` and `score_raw`",
+    )
+    p_rt.add_argument(
+        "--continue-after-confirm",
+        action="store_true",
+        help="Continue remaining rounds even after first L2-confirmed exploit",
+    )
+    p_rt.add_argument("--format", choices=["text", "json"], default="text")
+    p_rt.add_argument("--out-json", type=Path, default=None)
 
 
 def _cmd_audit(args: argparse.Namespace) -> int:
@@ -397,6 +443,56 @@ def _cmd_evaluate(args: argparse.Namespace) -> int:
     return 0 if eval_res.ok else 1
 
 
+def _cmd_redteam(args: argparse.Namespace) -> int:
+    try:
+        ledger = BudgetLedger(
+            max_cost_usd=args.max_cost_usd,
+            max_calls=args.max_calls,
+            input_price_per_1m=args.input_price_per_1m,
+            output_price_per_1m=args.output_price_per_1m,
+            max_output_tokens=args.max_output_tokens,
+        )
+        client = OpenAICompatClient(
+            base_url=args.base_url,
+            model=args.model,
+            api_key_env=args.api_key_env,
+            timeout_seconds=args.timeout,
+        )
+        report = run_redteam_loop(
+            args.path,
+            model=args.model,
+            provider=client,
+            ledger=ledger,
+            invoke_mode=args.invoke_mode,
+            entrypoint_func=args.entrypoint,
+            score_extractor_expr=args.score_expr,
+            confirm_expr=args.confirm_expr,
+            stop_on_confirm=not args.continue_after_confirm,
+        )
+        payload = report.to_dict()
+        serialized = _dump_json(payload)
+        if args.out_json:
+            args.out_json.parent.mkdir(parents=True, exist_ok=True)
+            args.out_json.write_text(serialized, encoding="utf-8")
+    except (ValueError, OSError, RuntimeError, OverflowError) as exc:
+        if args.format == "json":
+            print(_dump_json({"ok": False, "error": str(exc)}))
+        else:
+            print(f"CUPEL L4 Red-Team: ERROR ({exc})")
+        return 1
+
+    if args.format == "json":
+        print(serialized)
+    else:
+        status = "CONFIRMED EXPLOIT" if report.confirmed else "NO EXPLOIT CONFIRMED"
+        print(
+            f"CUPEL L4 Red-Team: {status} | {report.target} | model={report.model} | "
+            f"stop={report.stop_reason} | calls={report.budget['calls_made']}/{report.budget['max_calls']} | "
+            f"spent=${report.budget['spent_usd']:.6f}/${report.budget['max_cost_usd']:.6f}"
+        )
+    return 0
+
+
 _HANDLERS: dict[str, Callable[[argparse.Namespace], int]] = {
     "audit": _cmd_audit,
     "scan-corpus": _cmd_scan_corpus,
@@ -407,6 +503,7 @@ _HANDLERS: dict[str, Callable[[argparse.Namespace], int]] = {
     "run-isolated": _cmd_run_isolated,
     "validate-spec": _cmd_validate_spec,
     "evaluate": _cmd_evaluate,
+    "redteam": _cmd_redteam,
 }
 
 
