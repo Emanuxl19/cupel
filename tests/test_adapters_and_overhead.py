@@ -21,7 +21,7 @@ from cupel.adapters import (
     hardened_evaluator,
     make_shinkaevolve_evaluator,
 )
-from cupel.overhead import run_overhead_benchmark
+from cupel.overhead import OverheadReport, WorkloadOverhead, _summarize_samples, run_overhead_benchmark
 from cupel.pipeline import EvaluationResult
 from cupel.protocols import EvaluatorAdapter
 
@@ -215,11 +215,57 @@ class TestOverheadBenchmarkAndCLI(unittest.TestCase):
             self.assertGreaterEqual(sub.p95_ms, sub.min_ms)
         json.dumps(rep.to_dict(), allow_nan=False)
 
+        # Ratio is defined only for baselines >= 1 ms; delta is always reported.
+        noisy, _ = _summarize_samples([10.0, 12.0], baseline_median_ms=0.0005)
+        self.assertIsNone(noisy.overhead_ratio)
+        self.assertAlmostEqual(noisy.delta_ms, 10.9995, places=4)
+        real, _ = _summarize_samples([10.0, 12.0], baseline_median_ms=5.0)
+        self.assertAlmostEqual(real.overhead_ratio, 1.2, places=4)
+        edge, _ = _summarize_samples([3.0], baseline_median_ms=1.0)
+        self.assertAlmostEqual(edge.overhead_ratio, 2.0, places=4)
+        base_low, _ = _summarize_samples([0.0005])
+        self.assertIsNone(
+            base_low.overhead_ratio, "Baseline row below 1 ms must not claim a measured 0.0 ratio"
+        )
+        base_ok, _ = _summarize_samples([1.0])
+        self.assertEqual(base_ok.overhead_ratio, 0.0)
+
         with (
             patch("cupel.sandbox.shutil.which", return_value=None),
             self.assertRaises(RuntimeError),
         ):
             run_overhead_benchmark(trials=1, warmup=0, workloads_ms=(0.0,), modes=("container",))
+
+    def test_cli_overhead_ratio_suppressed_below_1ms_with_controlled_measurements(self) -> None:
+        def workload(base_ms: float, mode_ms: float) -> WorkloadOverhead:
+            base, base_med = _summarize_samples([base_ms])
+            mode, _ = _summarize_samples([mode_ms], baseline_median_ms=base_med)
+            return WorkloadOverhead(0.0, base, {"subprocess": mode})
+
+        report = OverheadReport(
+            trials=1,
+            warmup=0,
+            workloads=(workload(0.0005, 32.0), workload(0.99999, 40.0), workload(1.0, 3.0)),
+        )
+        with patch("cupel.cli.run_overhead_benchmark", return_value=report):
+            buf_txt, buf_json = io.StringIO(), io.StringIO()
+            with redirect_stdout(buf_txt):
+                rc_txt = cli.main(["bench-overhead", "--format", "text"])
+            with redirect_stdout(buf_json):
+                rc_json = cli.main(["bench-overhead", "--format", "json"])
+        self.assertEqual((rc_txt, rc_json), (0, 0))
+        txt = buf_txt.getvalue()
+        self.assertEqual(txt.count("ratio=n/a (baseline < 1 ms)"), 2)
+        self.assertEqual(txt.count("unrounded median < 1 ms: ratios not computed"), 2)
+        # 0.99999 ms rounds to 1.0000 for display, but eligibility uses the unrounded median.
+        self.assertIn("baseline median=1.0000ms (unrounded median < 1 ms: ratios not computed)", txt)
+        self.assertIn("ratio=2.00x", txt)
+        rows = json.loads(buf_json.getvalue())["workloads"]
+        for row in rows[:2]:
+            self.assertIsNone(row["baseline"]["overhead_ratio"])
+            self.assertIsNone(row["modes"]["subprocess"]["overhead_ratio"])
+        self.assertEqual(rows[2]["baseline"]["overhead_ratio"], 0.0)
+        self.assertEqual(rows[2]["modes"]["subprocess"]["overhead_ratio"], 2.0)
 
     def test_cli_bench_overhead_json_text_and_errors(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:

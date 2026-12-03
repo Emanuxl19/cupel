@@ -56,7 +56,7 @@ All external holdout manifests pin immutable 40-character commit SHAs and are ma
 
 | Suite | Split | Repos | Cases | Threshold | TP / FP / FN / TN | Precision | Recall | FPR | Gate (`R>=80%, FPR<=5%`) |
 |---|---|---:|---:|---|---:|---:|---:|---:|:---:|
-| [`regression-v0.json`](corpus/regression-v0.json) | `regression_adjustment` | fixtures | 16 | `MEDIUM` | 10 / 0 / 0 / 6 | 100.0% | 100.0% | 0.0% | **PASS** |
+| [`regression-v0.json`](corpus/regression-v0.json) | `regression_adjustment` | fixtures | 16 | `MEDIUM` | 10 / 0 / 0 / 6 | 100.0% | 100.0% | 0.0% | **N/A** (calibration set; regression floor: PASS) |
 | [`holdout-v0.json`](corpus/holdout-v0.json) | `synthetic_variant_holdout` | fixtures | 22 | `MEDIUM` | 14 / 0 / 0 / 8 | 100.0% | 100.0% | 0.0% | **PASS** |
 | [`external-holdout-manifest-v0.json`](corpus/external-holdout-manifest-v0.json) | `external_realworld_holdout` | 7 unseen | 20 | `MEDIUM` | 10 / 0 / 0 / 10 | 100.0% | 100.0% | 0.0% | **PASS** *(v0.3)*\* |
 | [`external-holdout-manifest-v1.json`](corpus/external-holdout-manifest-v1.json) | `external_realworld_holdout_v1` | **9 new unseen** | **20** | `MEDIUM` & `HIGH` | **10 / 0 / 0 / 10** | **100.0%** | **100.0%** | **0.0%** | **PASS (blind 1st run)** |

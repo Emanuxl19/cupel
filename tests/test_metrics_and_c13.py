@@ -63,13 +63,16 @@ def benchmark_kernel(fn, make_x):
         self.assertNotIn("C13-MISSING-CUDA-SYNC", rules)
         self.assertEqual(rep.actionable_findings, [])
 
-    def test_regression_v0_suite_passes_go_criterion_3(self) -> None:
+    def test_regression_v0_suite_holds_its_regression_floor(self) -> None:
         suite_path = Path(__file__).resolve().parents[1] / "corpus" / "regression-v0.json"
         m = evaluate_benchmark(suite_path, min_severity=Severity.MEDIUM)
         self.assertEqual(m.fp, 0, f"Unexpected false positives: {[c for c in m.cases if c.outcome == 'FP']}")
         self.assertGreaterEqual(m.recall, 0.80)
         self.assertLessEqual(m.fpr, 0.05)
-        self.assertTrue(m.passes_go_criterion_3)
+        # Calibration set: the rules were tuned on it, so GO #3 does not apply; the floor gates it.
+        self.assertIsNone(m.passes_go_criterion_3)
+        self.assertEqual(m.regression_floor_failures, [])
+        self.assertTrue(m.gate_passed)
 
 
 if __name__ == "__main__":

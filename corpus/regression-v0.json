@@ -2,6 +2,9 @@
   "suite_name": "cupel-regression-v0",
   "split": "regression_adjustment",
   "note": "Self-contained labeled fixtures anchored on documented real-world evaluator exploits (VULN) and hardened controls (SAFE). Because rules were calibrated against these patterns, report this honestly as regression/adjustment; independent measurement requires unseen evaluators.",
+  "evidence_note": "Calibration set: the L1 rules were tuned on these fixtures. Regression floor only; NOT evidence for GO #3.",
+  "go3_applicable": false,
+  "regression_floor": {"min_tp": 10, "max_fp": 0, "min_taxonomy_hits": {"C01": 5, "C02": 2, "C06": 1, "C07": 3, "C08": 2, "C09": 2, "C10": 1, "C12": 1, "C13": 1}},
   "cases": [
     {
       "id": "V01",

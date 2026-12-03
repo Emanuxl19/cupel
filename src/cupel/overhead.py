@@ -1,8 +1,11 @@
 """Reproducible wall-clock overhead benchmark comparing baseline vs CUPEL isolation modes.
 
-Measures ``overhead_ratio = (T_cupel - T_baseline) / max(T_baseline, 1e-6)`` across
+Measures ``delta_ms = T_cupel - T_baseline`` and ``overhead_ratio = delta_ms / T_baseline`` across
 configurable synthetic workload durations for ``subprocess`` and ``container`` modes
-using 100% Python 3.11+ stdlib.
+using 100% Python 3.11+ stdlib. The ratio is ``None`` (for the baseline row and every mode)
+when the *unrounded* baseline median is below 1 ms: dividing by a near-zero, timer-noise
+baseline yields meaningless numbers, so only ``delta_ms`` is reported for those workloads.
+When the baseline is at least 1 ms, the baseline row carries the self-comparison value 0.0.
 """
 
 from __future__ import annotations
@@ -25,6 +28,7 @@ _OVERHEAD_MAX_WORKLOADS = 10
 _OVERHEAD_MAX_WORKLOAD_MS = 5000.0
 _OVERHEAD_MAX_TIMEOUT_SEC = 3600.0
 _OVERHEAD_ALLOWED_MODES = frozenset({"subprocess", "container"})
+_OVERHEAD_MIN_RATIO_BASELINE_MS = 1.0
 
 _SYNTHETIC_CANDIDATE_SOURCE = (
     "import time\n"
@@ -46,9 +50,9 @@ class LatencyStats:
     min_ms: float
     max_ms: float
     delta_ms: float = 0.0
-    overhead_ratio: float = 0.0
+    overhead_ratio: float | None = 0.0
 
-    def to_dict(self) -> dict[str, float]:
+    def to_dict(self) -> dict[str, float | None]:
         return asdict(self)
 
 
@@ -92,12 +96,18 @@ def _summarize_samples(
     mean = float(statistics.fmean(ordered))
     p95_idx = min(len(ordered) - 1, max(0, math.ceil(0.95 * len(ordered)) - 1))
     p95 = float(ordered[p95_idx])
+    ratio: float | None
     if baseline_median_ms is None:
+        # Baseline row: 0.0 is the self-comparison value, defined only when the baseline itself is >= 1 ms.
         delta = 0.0
-        ratio = 0.0
+        ratio = 0.0 if med >= _OVERHEAD_MIN_RATIO_BASELINE_MS else None
     else:
         delta = med - baseline_median_ms
-        ratio = delta / max(baseline_median_ms, 1e-6)
+        ratio = (
+            round(delta / baseline_median_ms, 4)
+            if baseline_median_ms >= _OVERHEAD_MIN_RATIO_BASELINE_MS
+            else None
+        )
     stats = LatencyStats(
         median_ms=round(med, 4),
         mean_ms=round(mean, 4),
@@ -105,7 +115,7 @@ def _summarize_samples(
         min_ms=round(float(ordered[0]), 4),
         max_ms=round(float(ordered[-1]), 4),
         delta_ms=round(delta, 4),
-        overhead_ratio=round(ratio, 4),
+        overhead_ratio=ratio,
     )
     return stats, med
 

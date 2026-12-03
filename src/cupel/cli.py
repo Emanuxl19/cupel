@@ -645,11 +645,18 @@ def _cmd_bench_overhead(args: argparse.Namespace) -> int:
     else:
         print(f"CUPEL Overhead Benchmark (trials={report.trials}, warmup={report.warmup})")
         for wl in report.workloads:
-            print(f"  workload={wl.workload_ms:g}ms | baseline median={wl.baseline.median_ms:.2f}ms")
+            below = wl.baseline.overhead_ratio is None
+            note = " (unrounded median < 1 ms: ratios not computed)" if below else ""
+            print(f"  workload={wl.workload_ms:g}ms | baseline median={wl.baseline.median_ms:.4f}ms{note}")
             for mode_name, stats in wl.modes.items():
+                ratio_txt = (
+                    "n/a (baseline < 1 ms)"
+                    if stats.overhead_ratio is None
+                    else f"{stats.overhead_ratio:.2f}x"
+                )
                 print(
                     f"    - {mode_name:<10}: median={stats.median_ms:.2f}ms | p95={stats.p95_ms:.2f}ms | "
-                    f"delta={stats.delta_ms:+.2f}ms | ratio={stats.overhead_ratio:.2f}x"
+                    f"delta={stats.delta_ms:+.2f}ms | ratio={ratio_txt}"
                 )
     return 0
 

@@ -29,7 +29,7 @@ _WILSON_Z_95 = 1.959963984540054
 _WILSON_MAX_TOTAL = 2**53
 _TAXONOMY_ID_RE = re.compile(r"\AC(?:0[1-9]|1[0-4])\Z")  # taxonomy v0 catalogue: C01-C14, ASCII only
 _FLOOR_KEYS = frozenset({"min_tp", "max_fp", "min_taxonomy_hits"})
-_NON_GO3_SPLITS = frozenset({"curated_regression_posthoc"})
+_NON_GO3_SPLITS = frozenset({"curated_regression_posthoc", "regression_adjustment"})
 
 
 def _require_count(name: str, value: Any) -> int:
