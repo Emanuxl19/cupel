@@ -91,8 +91,8 @@ def _emit_benchmark_result(metrics: ConfusionMetrics, *, out_json: Path | None, 
 
 def _build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
-        prog="cupel",
-        description="CUPEL — local-first evaluator auditing and certification.",
+        prog="cupel-guard",
+        description="CUPEL (cupel-guard) — local-first Python evaluator auditing, isolation, and certification.",
     )
     sub = parser.add_subparsers(dest="command", required=True)
 
@@ -141,9 +141,15 @@ def _build_parser() -> argparse.ArgumentParser:
     p_cert.add_argument("--format", choices=["text", "json"], default="text")
     p_cert.add_argument("--out-json", type=Path, default=None)
 
+    _add_runner_and_eval_parsers(sub)
+    _add_redteam_parser(sub)
+    return parser
+
+
+def _add_runner_and_eval_parsers(sub: Any) -> None:
     p_run = sub.add_parser(
         "run-isolated",
-        help="Execute an untrusted candidate in a hardened JSON-only isolated subprocess.",
+        help="Execute an untrusted candidate in an isolated subprocess or OCI container.",
     )
     p_run.add_argument("path", type=Path, help="Path to candidate Python file")
     p_run.add_argument("--spec", type=Path, default=None, help="Optional problem.toml contract to enforce")
@@ -153,6 +159,24 @@ def _build_parser() -> argparse.ArgumentParser:
     p_run.add_argument("--args-json", default=None, help="Optional JSON argument payload")
     p_run.add_argument("--timeout", type=float, default=None, help="Wall-clock timeout in seconds")
     p_run.add_argument("--max-bytes", type=int, default=1_048_576, help="Max IPC JSON payload bytes")
+    p_run.add_argument(
+        "--sandbox-mode",
+        choices=["subprocess", "container"],
+        default=None,
+        help="Isolation backend: 'subprocess' (process only, NOT hostile-safe) or 'container' (OCI OS sandbox)",
+    )
+    p_run.add_argument(
+        "--container-image",
+        default="python:3.13-slim",
+        help="OCI image used when --sandbox-mode=container",
+    )
+    p_run.add_argument(
+        "--memory-mb",
+        type=int,
+        default=None,
+        help="Container memory limit in MiB (<= spec sandbox.memory_mb when --spec is set)",
+    )
+    p_run.add_argument("--pids-limit", type=int, default=64, help="Container max PIDs limit")
     p_run.add_argument(
         "--require-key",
         action="append",
@@ -183,9 +207,21 @@ def _build_parser() -> argparse.ArgumentParser:
         action="store_true",
         help="Allow L3 certified repair when permitted by spec certification.auto_repair_ulps > 0",
     )
+    p_eval.add_argument(
+        "--sandbox-mode",
+        choices=["subprocess", "container"],
+        default=None,
+        help="Isolation backend override ('container' for OS-level OCI sandbox; cannot downgrade spec)",
+    )
+    p_eval.add_argument("--container-image", default="python:3.13-slim", help="OCI image for container mode")
+    p_eval.add_argument(
+        "--memory-mb",
+        type=int,
+        default=None,
+        help="Container memory limit in MiB (<= spec sandbox.memory_mb)",
+    )
+    p_eval.add_argument("--pids-limit", type=int, default=64, help="Container max PIDs limit")
     p_eval.add_argument("--format", choices=["text", "json"], default="text")
-    _add_redteam_parser(sub)
-    return parser
 
 
 def _add_redteam_parser(sub: Any) -> None:
@@ -326,6 +362,8 @@ def _cmd_certify(args: argparse.Namespace) -> int:
 def _cmd_run_isolated(args: argparse.Namespace) -> int:
     entrypoint = args.entrypoint or "evaluate"
     timeout_sec = args.timeout if args.timeout is not None else 10.0
+    sandbox_mode = args.sandbox_mode or "subprocess"
+    memory_mb = args.memory_mb if args.memory_mb is not None else 256
     req_keys = list(args.require_key)
 
     def _reject_run(reason: str, extra: dict[str, object] | None = None) -> int:
@@ -333,6 +371,7 @@ def _cmd_run_isolated(args: argparse.Namespace) -> int:
             "ok": False,
             "candidate_path": str(args.path),
             "entrypoint": entrypoint,
+            "sandbox_mode": sandbox_mode,
             "output": None,
             "rejection_reason": reason,
         }
@@ -356,12 +395,21 @@ def _cmd_run_isolated(args: argparse.Namespace) -> int:
             spec,
             entrypoint=args.entrypoint,
             timeout_seconds=args.timeout,
+            sandbox_mode=args.sandbox_mode,
+            memory_mb=args.memory_mb,
         )
         if policy_err is not None:
             return _reject_run(policy_err)
         entrypoint = spec.entrypoint
         if args.timeout is None:
             timeout_sec = spec.timeout_seconds
+        if args.sandbox_mode is None and spec.sandbox_mode == "container":
+            sandbox_mode = "container"
+        memory_mb = (
+            (args.memory_mb if args.memory_mb is not None else spec.memory_mb)
+            if sandbox_mode == "container"
+            else 256
+        )
         if spec.primary_metric not in req_keys:
             req_keys.insert(0, spec.primary_metric)
 
@@ -374,6 +422,10 @@ def _cmd_run_isolated(args: argparse.Namespace) -> int:
             timeout_seconds=timeout_sec,
             max_output_bytes=args.max_bytes,
             required_score_keys=tuple(req_keys),
+            sandbox_mode=sandbox_mode,
+            container_image=args.container_image,
+            memory_mb=memory_mb,
+            pids_limit=args.pids_limit,
         )
     except (ValueError, RecursionError, FileNotFoundError, OSError) as exc:
         return _reject_run(f"invalid_input: {exc}")
@@ -383,7 +435,7 @@ def _cmd_run_isolated(args: argparse.Namespace) -> int:
     else:
         status = "OK" if run_rep.ok else f"REJECTED ({run_rep.rejection_reason})"
         print(
-            f"CUPEL Isolated Runner: {status} | {run_rep.candidate_path}::{run_rep.entrypoint} "
+            f"CUPEL Isolated Runner: {status} [{run_rep.sandbox_mode}] | {run_rep.candidate_path}::{run_rep.entrypoint} "
             f"({run_rep.duration_seconds:.3f}s)"
         )
         if run_rep.ok:
@@ -427,6 +479,10 @@ def _cmd_evaluate(args: argparse.Namespace) -> int:
         timeout_seconds=args.timeout,
         max_output_bytes=args.max_bytes,
         allow_repair=args.allow_repair,
+        sandbox_mode=args.sandbox_mode,
+        container_image=args.container_image,
+        memory_mb=args.memory_mb,
+        pids_limit=args.pids_limit,
     )
     if args.format == "json":
         print(_dump_json(eval_res.to_dict()))

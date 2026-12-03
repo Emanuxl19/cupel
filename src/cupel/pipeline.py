@@ -26,7 +26,7 @@ from cupel.certifier import (
     certify_squares_in_square,
     certify_tammes_sphere,
 )
-from cupel.runner import run_candidate_isolated
+from cupel.runner import run_candidate_isolated, validate_container_options
 from cupel.spec_loader import ProblemSpec, load_and_validate_spec
 
 SUPPORTED_CERTIFIERS = frozenset(
@@ -87,6 +87,10 @@ class _ValidatedPipelineConfig:
     spec: ProblemSpec
     certifier_name: str | None
     effective_timeout: float
+    effective_sandbox_mode: str
+    effective_memory_mb: int
+    container_image: str
+    pids_limit: int
     expected_items: int | None
     max_output_bytes: int
     allow_repair: bool
@@ -146,27 +150,55 @@ def _validate_positive_dim(val: Any, name: str) -> tuple[Fraction | None, str | 
     return frac, None
 
 
+def _check_spec_memory_policy(
+    spec: ProblemSpec,
+    effective_mode: str,
+    memory_mb: int | None,
+) -> str | None:
+    if memory_mb is not None:
+        if not is_strict_int(memory_mb) or memory_mb <= 0:
+            return f"spec_policy_violation: --memory-mb must be a positive int, got {memory_mb!r}"
+        if memory_mb > spec.memory_mb:
+            return (
+                f"spec_policy_violation: --memory-mb ({memory_mb}) exceeds "
+                f"spec sandbox.memory_mb ({spec.memory_mb})"
+            )
+    if effective_mode == "container":
+        eff_mem = memory_mb if memory_mb is not None else spec.memory_mb
+        if not (32 <= eff_mem <= 65_536):
+            kind = "unsupported_spec_policy" if memory_mb is None else "spec_policy_violation"
+            return (
+                f"{kind}: container backend requires memory_mb in [32, 65536] "
+                f"without silent clamping, got {eff_mem}"
+            )
+    return None
+
+
 def check_runner_spec_policy(
     spec: ProblemSpec,
     *,
     entrypoint: str | None = None,
     timeout_seconds: float | None = None,
+    sandbox_mode: str | None = None,
+    memory_mb: int | None = None,
 ) -> str | None:
-    """Verify that the local JSON-only isolated runner can strictly honor ``spec``.
-
-    Returns ``None`` when compliant, or a structured rejection reason string.
-    """
+    """Verify that the CUPEL runner can strictly honor ``spec`` without silent downgrade."""
     if spec.language.lower() != "python":
         return (
             f"unsupported_spec_policy: isolated runner only supports python candidates, got {spec.language!r}"
         )
     if spec.ipc not in {"json", "json_or_npz_no_pickle"}:
         return f"unsupported_spec_policy: isolated runner requires JSON-compatible IPC, got {spec.ipc!r}"
-    if spec.sandbox_mode not in {"auto", "subprocess"}:
+    if spec.sandbox_mode not in {"auto", "subprocess", "container"}:
         return (
             f"unsupported_spec_policy: isolated runner cannot satisfy "
             f"sandbox.mode={spec.sandbox_mode!r} without silent downgrade"
         )
+    if sandbox_mode is not None:
+        if sandbox_mode not in {"subprocess", "container"}:
+            return f"spec_policy_violation: unsupported sandbox_mode override {sandbox_mode!r}"
+        if spec.sandbox_mode == "container" and sandbox_mode == "subprocess":
+            return "spec_policy_violation: cannot downgrade spec sandbox.mode='container' to 'subprocess'"
     if spec.env_allowlist:
         return (
             "unsupported_spec_policy: isolated runner strips environment unconditionally "
@@ -187,7 +219,8 @@ def check_runner_spec_policy(
                 f"spec_policy_violation: --timeout ({float(timeout_seconds)}s) exceeds "
                 f"spec sandbox.timeout_seconds ({spec.timeout_seconds}s)"
             )
-    return None
+    effective_mode = sandbox_mode or ("container" if spec.sandbox_mode == "container" else "subprocess")
+    return _check_spec_memory_policy(spec, effective_mode, memory_mb)
 
 
 def _validate_certifiers_policy(spec: ProblemSpec) -> tuple[str | None, str | None]:
@@ -266,8 +299,14 @@ def _validate_pipeline_config(
     container_width: Any,
     container_height: Any,
     container_side: Any,
+    sandbox_mode: str | None = None,
+    container_image: str = "python:3.13-slim",
+    memory_mb: int | None = None,
+    pids_limit: int = 64,
 ) -> tuple[_ValidatedPipelineConfig | None, str | None]:
-    policy_err = check_runner_spec_policy(spec, timeout_seconds=timeout_seconds)
+    policy_err = check_runner_spec_policy(
+        spec, timeout_seconds=timeout_seconds, sandbox_mode=sandbox_mode, memory_mb=memory_mb
+    )
     if policy_err is not None:
         return None, policy_err
     certifier_name, cert_err = _validate_certifiers_policy(spec)
@@ -290,6 +329,18 @@ def _validate_pipeline_config(
             None,
             "missing_host_scorer: spec requires host score recomputation (C06) without an L3 certifier",
         )
+    effective_mode = sandbox_mode or ("container" if spec.sandbox_mode == "container" else "subprocess")
+    effective_mem = (
+        (memory_mb if memory_mb is not None else spec.memory_mb) if effective_mode == "container" else 256
+    )
+    try:
+        validate_container_options(
+            image=container_image,
+            memory_mb=effective_mem,
+            pids_limit=pids_limit,
+        )
+    except ValueError as exc:
+        return None, f"invalid_input: {exc}"
     cw, ch, cs = dims
     effective_timeout = float(timeout_seconds) if timeout_seconds is not None else spec.timeout_seconds
     return (
@@ -297,6 +348,10 @@ def _validate_pipeline_config(
             spec=spec,
             certifier_name=certifier_name,
             effective_timeout=effective_timeout,
+            effective_sandbox_mode=effective_mode,
+            effective_memory_mb=effective_mem,
+            container_image=container_image,
+            pids_limit=pids_limit,
             expected_items=expected_items,
             max_output_bytes=max_output_bytes,
             allow_repair=allow_repair,
@@ -598,6 +653,10 @@ def _run_validated_pipeline(
             timeout_seconds=cfg.effective_timeout,
             max_output_bytes=cfg.max_output_bytes,
             required_score_keys=(),  # C06: never trust or require candidate self-reported score!
+            sandbox_mode=cfg.effective_sandbox_mode,
+            container_image=cfg.container_image,
+            memory_mb=cfg.effective_memory_mb,
+            pids_limit=cfg.pids_limit,
         )
     except (TypeError, ValueError, RecursionError, FileNotFoundError, OSError) as exc:
         return reject_evaluation(
@@ -658,6 +717,10 @@ def _evaluate_with_spec(
     container_width: Fraction = Fraction(1),
     container_height: Fraction = Fraction(1),
     container_side: Fraction = Fraction(1),
+    sandbox_mode: str | None = None,
+    container_image: str = "python:3.13-slim",
+    memory_mb: int | None = None,
+    pids_limit: int = 64,
 ) -> EvaluationResult:
     cfg, cfg_err = _validate_pipeline_config(
         spec,
@@ -669,6 +732,10 @@ def _evaluate_with_spec(
         container_width=container_width,
         container_height=container_height,
         container_side=container_side,
+        sandbox_mode=sandbox_mode,
+        container_image=container_image,
+        memory_mb=memory_mb,
+        pids_limit=pids_limit,
     )
     if cfg_err is not None or cfg is None:
         return reject_evaluation(
@@ -693,6 +760,10 @@ def evaluate_candidate(
     container_width: Fraction = Fraction(1),
     container_height: Fraction = Fraction(1),
     container_side: Fraction = Fraction(1),
+    sandbox_mode: str | None = None,
+    container_image: str = "python:3.13-slim",
+    memory_mb: int | None = None,
+    pids_limit: int = 64,
 ) -> EvaluationResult:
     """Run the full fail-closed CUPEL evaluation pipeline for one candidate file."""
     spec_rep = load_and_validate_spec(spec_path)
@@ -716,6 +787,10 @@ def evaluate_candidate(
         container_width=container_width,
         container_height=container_height,
         container_side=container_side,
+        sandbox_mode=sandbox_mode,
+        container_image=container_image,
+        memory_mb=memory_mb,
+        pids_limit=pids_limit,
     )
 
 
@@ -730,6 +805,10 @@ def make_openevolve_evaluator(
     container_width: Fraction = Fraction(1),
     container_height: Fraction = Fraction(1),
     container_side: Fraction = Fraction(1),
+    sandbox_mode: str | None = None,
+    container_image: str = "python:3.13-slim",
+    memory_mb: int | None = None,
+    pids_limit: int = 64,
 ) -> Callable[[str | Path], dict[str, float]]:
     """Build a drop-in OpenEvolve / ShinkaEvolve ``evaluate(program_path)`` function.
 
@@ -751,6 +830,10 @@ def make_openevolve_evaluator(
         container_width=container_width,
         container_height=container_height,
         container_side=container_side,
+        sandbox_mode=sandbox_mode,
+        container_image=container_image,
+        memory_mb=memory_mb,
+        pids_limit=pids_limit,
     )
     if cfg_err is not None or cfg is None:
         raise ValueError(cfg_err or "Invalid evaluator options")

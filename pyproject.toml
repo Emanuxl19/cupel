@@ -3,16 +3,16 @@ requires = ["setuptools>=68"]
 build-backend = "setuptools.build_meta"
 
 [project]
-name = "cupel"
+name = "cupel-guard"
 version = "0.3.0.dev0"
-description = "Engine-neutral evaluation hardening, auditing, and certification for LLM-driven program discovery"
+description = "Evaluation firewall for Python-based program discovery: static auditing, OS-level container isolation, and exact geometric certification"
 readme = "README.md"
 license = { text = "Apache-2.0" }
 requires-python = ">=3.11"
 dependencies = []
 
 [project.scripts]
-cupel = "cupel.cli:main"
+cupel-guard = "cupel.cli:main"
 
 [tool.setuptools.packages.find]
 where = ["src"]

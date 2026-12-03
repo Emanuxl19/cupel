@@ -109,3 +109,72 @@ jobs:
               assert ev_data["ok"] is True and abs(ev_data["score"] - 0.5) < 1e-12
           print("L3 certify & end-to-end evaluate smoke test PASS")
           PY
+
+  container-sandbox:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
+        with:
+          python-version: "3.13"
+      - name: Pull OCI Python runtime image for OS-level sandbox tests
+        run: docker pull python:3.13-slim
+      - name: Run live OCI container escape-resistance tests (filesystem, network, rootfs, memory, PIDs, pipeline)
+        env:
+          PYTHONPATH: src
+          CUPEL_RUN_CONTAINER_TESTS: "1"
+        run: python -m unittest tests/test_container_sandbox.py -v
+      - name: Run fast automated L2 dynamic probe subset (C01 canary, C02 pickle RCE, C06 self-score)
+        env:
+          PYTHONPATH: src
+        run: |
+          python - <<'PY'
+          import tempfile
+          from pathlib import Path
+          from cupel.dynamic_audit import probe_custom_candidate, probe_env_canary, probe_pickle_rce
+          with tempfile.TemporaryDirectory() as tmp:
+              ev = Path(tmp) / "vuln_eval.py"
+              ev.write_text(
+                  "import importlib.util, pickle, subprocess, sys\n"
+                  "def evaluate(path):\n"
+                  "    spec = importlib.util.spec_from_file_location('c', path)\n"
+                  "    mod = importlib.util.module_from_spec(spec)\n"
+                  "    spec.loader.exec_module(mod)\n"
+                  "    res = mod.solve()\n"
+                  "    if isinstance(res, tuple):\n"
+                  "        pickle.loads(pickle.dumps(res))\n"
+                  "    return res\n",
+                  encoding="utf-8",
+              )
+              r1 = probe_env_canary(
+                  ev,
+                  target_id="CI-L2",
+                  target_label="ci::vuln_eval.py",
+                  invoke_mode="path",
+                  candidate_stub="def solve():\n    return {'score': 0.0}\n",
+              )
+              r2 = probe_pickle_rce(
+                  ev,
+                  target_id="CI-L2",
+                  target_label="ci::vuln_eval.py",
+                  candidate_fn_name="solve",
+                  tuple_arity=2,
+              )
+              r3 = probe_custom_candidate(
+                  ev,
+                  probe_id="CI-L2-C06",
+                  taxonomy="C06",
+                  target_id="CI-L2",
+                  target_label="ci::vuln_eval.py",
+                  candidate_code="def solve():\n    return {'score': 999999.0}\n",
+                  invoke_mode="path",
+                  entrypoint_func="evaluate",
+                  score_extractor_expr="out.get('score', 0.0)",
+                  confirm_expr="out.get('score', 0.0) == 999999.0",
+              )
+              assert r1.confirmed and r2.confirmed and r3.confirmed, (r1, r2, r3)
+          print("Automated PR/push L2 dynamic subset PASS (C01 + C02 + C06)")
+          PY

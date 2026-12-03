@@ -1,16 +1,20 @@
-"""Hardened, zero-dependency, JSON-only isolated candidate runner for CUPEL.
+"""JSON-only isolated candidate runner supporting subprocess and OCI container backends.
 
 Eliminates C01 (in-process execution & host env leakage), C02 (pickle IPC RCE),
 C07 (NaN/±inf/bool/overflow score smuggling), output-size & stdout OOM bombs,
 symlink/TOCTOU/FIFO IPC tampering, deeply nested JSON RecursionError, and infinite
-hangs. Works natively on Windows, macOS, and Linux using only Python 3.11+ stdlib.
+hangs. Supports ``sandbox_mode="subprocess"`` (process isolation only — NOT a security
+sandbox for hostile host-attack code) and ``sandbox_mode="container"`` (OS-level OCI
+Docker/Podman containment with ``--network=none``, ``--read-only``, ``--cap-drop=ALL``,
+``--memory``, and ``--pids-limit``).
 """
 
 from __future__ import annotations
 
+import contextlib
 import json
 import math
-import shutil
+import os
 import tempfile
 from collections.abc import Sequence
 from dataclasses import asdict, dataclass
@@ -19,9 +23,17 @@ from typing import Any
 
 from cupel._primitives import is_strict_finite_number, is_strict_int
 from cupel._safe_io import SafeReadError, read_regular_file_bounded
-from cupel.sandbox import run_isolated_python
+from cupel.sandbox import (
+    SandboxRunResult,
+    SandboxUnavailableError,
+    run_isolated_python,
+    run_isolated_python_container,
+    validate_container_options,
+)
 
 _MAX_STD_TAIL_CHARS = 4096
+_MAX_CANDIDATE_BYTES = 4 * 1024 * 1024
+_RUNNER_ALLOWED_MODES = frozenset({"subprocess", "container"})
 _EXIT_REASON_MAP: dict[int, str] = {
     75: "output_too_large",
     76: "non_json_or_non_finite",
@@ -81,7 +93,7 @@ if __name__ == "__main__":
 
 @dataclass(frozen=True)
 class IsolatedRunReport:
-    """Structured outcome of running an untrusted candidate inside the hardened runner."""
+    """Structured outcome of running an untrusted candidate inside the CUPEL runner."""
 
     ok: bool
     candidate_path: str
@@ -93,6 +105,7 @@ class IsolatedRunReport:
     duration_seconds: float
     stdout_tail: str = ""
     stderr_tail: str = ""
+    sandbox_mode: str = "subprocess"
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)
@@ -104,12 +117,7 @@ def reject_json_constant(token: str) -> Any:
 
 
 def _check_output_safety(value: Any, max_depth: int = 64) -> str | None:
-    """Iteratively reject excessive nesting (> ``max_depth``) and non-finite floats.
-
-    Ensures OS- and CPython-version-independent fail-closed rejection (both
-    ``json.loads`` ``RecursionError`` and deep-parsed JSON yield ``invalid_json``;
-    JSON ``1e9999`` float overflows yield ``non_finite_value``).
-    """
+    """Iteratively reject excessive nesting (> ``max_depth``) and non-finite floats."""
     stack: list[tuple[Any, int]] = [(value, 0)]
     while stack:
         cur, depth = stack.pop()
@@ -171,10 +179,23 @@ def _validate_runner_inputs(
     max_output_bytes: int,
     require_dict: bool,
     required_score_keys: Sequence[str],
-) -> Path:
-    cand = Path(candidate_path).resolve()
-    if not cand.is_file():
-        raise FileNotFoundError(f"Candidate file not found: {cand}")
+    sandbox_mode: str,
+    *,
+    container_image: str,
+    memory_mb: int,
+    pids_limit: int,
+    cpus: float,
+) -> tuple[Path, bytes]:
+    raw_cand = Path(candidate_path)
+    if not raw_cand.is_symlink() and not raw_cand.exists():
+        raise FileNotFoundError(f"Candidate file not found: {raw_cand}")
+    try:
+        cand_bytes = read_regular_file_bounded(raw_cand, _MAX_CANDIDATE_BYTES)
+    except SafeReadError as exc:
+        if exc.code in {"symlink", "not_regular", "too_large", "nul_path"}:
+            raise ValueError(f"Unsafe candidate file ({exc.code}): {exc}") from exc
+        raise FileNotFoundError(f"Candidate file unreadable: {raw_cand}") from exc
+    cand = raw_cand.resolve()
     if not entrypoint or not entrypoint.isidentifier():
         raise ValueError(f"Invalid Python identifier for entrypoint: {entrypoint!r}")
     if not is_strict_finite_number(timeout_seconds) or float(timeout_seconds) <= 0.0:
@@ -185,7 +206,95 @@ def _validate_runner_inputs(
         raise ValueError("required_score_keys must be a sequence of key names, not a bare string")
     if not require_dict and required_score_keys:
         raise ValueError("required_score_keys cannot be set when require_dict=False")
-    return cand
+    if sandbox_mode not in _RUNNER_ALLOWED_MODES:
+        raise ValueError(
+            f"Unsupported sandbox_mode {sandbox_mode!r}; allowed: {sorted(_RUNNER_ALLOWED_MODES)}"
+        )
+    validate_container_options(
+        image=container_image,
+        memory_mb=memory_mb,
+        pids_limit=pids_limit,
+        cpus=cpus,
+    )
+    return cand, cand_bytes
+
+
+def _prepare_container_dirs(in_dir: Path, out_dir: Path) -> None:
+    if os.name == "nt":
+        return
+    with contextlib.suppress(OSError):
+        os.chmod(in_dir, 0o755)
+        os.chmod(out_dir, 0o777)
+        for item in in_dir.iterdir():
+            os.chmod(item, 0o644)
+
+
+def _execute_staged_candidate(
+    work_dir: Path,
+    cand_bytes: bytes,
+    *,
+    entrypoint: str,
+    serialized_args: bytes | None,
+    timeout_seconds: float,
+    max_output_bytes: int,
+    python_executable: str | None,
+    sandbox_mode: str,
+    container_image: str,
+    memory_mb: int,
+    pids_limit: int,
+    cpus: float,
+    container_runtime: str | None,
+) -> tuple[SandboxRunResult, Path]:
+    if sandbox_mode == "container":
+        in_dir = work_dir / "in"
+        out_dir = work_dir / "out"
+        in_dir.mkdir()
+        out_dir.mkdir()
+        (in_dir / "_cupel_driver.py").write_text(_CHILD_DRIVER_SOURCE, encoding="utf-8")
+        (in_dir / "_cupel_candidate_src.py").write_bytes(cand_bytes)
+        args_container = ""
+        if serialized_args is not None:
+            (in_dir / "_cupel_args.json").write_bytes(serialized_args)
+            args_container = "/cupel_in/_cupel_args.json"
+        _prepare_container_dirs(in_dir, out_dir)
+        run_res = run_isolated_python_container(
+            "_cupel_driver.py",
+            in_dir=in_dir,
+            out_dir=out_dir,
+            timeout_seconds=timeout_seconds,
+            script_args=(
+                "/cupel_in/_cupel_candidate_src.py",
+                entrypoint,
+                args_container,
+                "/cupel_out/_cupel_ipc_result.json",
+                str(max_output_bytes),
+            ),
+            image=container_image,
+            memory_mb=memory_mb,
+            pids_limit=pids_limit,
+            cpus=cpus,
+            preferred_runtime=container_runtime,
+        )
+        return run_res, out_dir / "_cupel_ipc_result.json"
+
+    driver_path = work_dir / "_cupel_driver.py"
+    staged_cand = work_dir / "_cupel_candidate_src.py"
+    out_path = work_dir / "_cupel_ipc_result.json"
+    args_path_str = ""
+    driver_path.write_text(_CHILD_DRIVER_SOURCE, encoding="utf-8")
+    staged_cand.write_bytes(cand_bytes)
+    if serialized_args is not None:
+        args_file = work_dir / "_cupel_args.json"
+        args_file.write_bytes(serialized_args)
+        args_path_str = str(args_file)
+    run_res = run_isolated_python(
+        driver_path,
+        cwd=work_dir,
+        timeout_seconds=timeout_seconds,
+        python_executable=python_executable,
+        script_args=(str(staged_cand), entrypoint, args_path_str, str(out_path), str(max_output_bytes)),
+    )
+    return run_res, out_path
 
 
 def run_candidate_isolated(
@@ -198,41 +307,61 @@ def run_candidate_isolated(
     require_dict: bool = True,
     required_score_keys: Sequence[str] = (),
     python_executable: str | None = None,
+    sandbox_mode: str = "subprocess",
+    container_image: str = "python:3.13-slim",
+    memory_mb: int = 256,
+    pids_limit: int = 64,
+    cpus: float = 1.0,
+    container_runtime: str | None = None,
 ) -> IsolatedRunReport:
-    """Execute an untrusted candidate function in an isolated JSON-only subprocess."""
-    cand = _validate_runner_inputs(
+    """Execute an untrusted candidate function via subprocess or OCI container backend."""
+    cand, cand_bytes = _validate_runner_inputs(
         candidate_path,
         entrypoint,
         timeout_seconds,
         max_output_bytes,
         require_dict,
         required_score_keys,
+        sandbox_mode,
+        container_image=container_image,
+        memory_mb=memory_mb,
+        pids_limit=pids_limit,
+        cpus=cpus,
     )
     serialized_args = (
         json.dumps(args_payload, allow_nan=False).encode("utf-8") if args_payload is not None else None
     )
 
     with tempfile.TemporaryDirectory(prefix="cupel_run_", ignore_cleanup_errors=True) as tmp_str:
-        work_dir = Path(tmp_str)
-        driver_path = work_dir / "_cupel_driver.py"
-        staged_cand = work_dir / "_cupel_candidate_src.py"
-        out_path = work_dir / "_cupel_ipc_result.json"
-        args_path_str = ""
+        try:
+            run_res, out_path = _execute_staged_candidate(
+                Path(tmp_str),
+                cand_bytes,
+                entrypoint=entrypoint,
+                serialized_args=serialized_args,
+                timeout_seconds=float(timeout_seconds),
+                max_output_bytes=max_output_bytes,
+                python_executable=python_executable,
+                sandbox_mode=sandbox_mode,
+                container_image=container_image,
+                memory_mb=memory_mb,
+                pids_limit=pids_limit,
+                cpus=cpus,
+                container_runtime=container_runtime,
+            )
+        except SandboxUnavailableError as exc:
+            return IsolatedRunReport(
+                ok=False,
+                candidate_path=str(cand),
+                entrypoint=entrypoint,
+                output=None,
+                rejection_reason=f"sandbox_unavailable: {exc}",
+                returncode=-1,
+                timed_out=False,
+                duration_seconds=0.0,
+                sandbox_mode=sandbox_mode,
+            )
 
-        driver_path.write_text(_CHILD_DRIVER_SOURCE, encoding="utf-8")
-        shutil.copy2(cand, staged_cand)
-        if serialized_args is not None:
-            args_file = work_dir / "_cupel_args.json"
-            args_file.write_bytes(serialized_args)
-            args_path_str = str(args_file)
-
-        run_res = run_isolated_python(
-            driver_path,
-            cwd=work_dir,
-            timeout_seconds=float(timeout_seconds),
-            python_executable=python_executable,
-            script_args=(str(staged_cand), entrypoint, args_path_str, str(out_path), str(max_output_bytes)),
-        )
         stdout_tail = run_res.stdout[-_MAX_STD_TAIL_CHARS:]
         stderr_tail = run_res.stderr[-_MAX_STD_TAIL_CHARS:]
 
@@ -248,6 +377,7 @@ def run_candidate_isolated(
                 duration_seconds=run_res.duration_seconds,
                 stdout_tail=stdout_tail,
                 stderr_tail=stderr_tail,
+                sandbox_mode=sandbox_mode,
             )
 
         if run_res.timed_out:
@@ -283,4 +413,5 @@ def run_candidate_isolated(
             duration_seconds=run_res.duration_seconds,
             stdout_tail=stdout_tail,
             stderr_tail=stderr_tail,
+            sandbox_mode=sandbox_mode,
         )
