@@ -91,6 +91,13 @@
       "exclude": 3
     }
   },
+  "preregistration_commit": "ddb4eceaeca249ae5c34ed0b7eabc9e7a26fb19f",
+  "preregistration_timestamp": {
+    "pushed_commit_committer_date": "2026-12-03T17:20:09Z",
+    "ci_run": "https://github.com/Emanuxl19/cupel/actions/runs/47161196773",
+    "ci_run_created_at": "2026-12-03T17:20:15Z",
+    "note": "The CI run is created by GitHub when the commit is pushed; it is the third-party timestamp. The first L1 run on this corpus started after it."
+  },
   "frozen_cases_sha256": "4b1433549e641eab54f7e42dbcdeb3af1dfdc57d6fd07cb6561b9a6dd147c8c1",
   "excluded_cases": [
     {
@@ -2109,5 +2116,50 @@
         "note": "block_until_ready() is inside the timed region; warm-up compile happens beforehand; exact check; final isfinite."
       }
     }
-  ]
+  ],
+  "recorded_first_run": {
+    "written": "after the single run; the case list above is unchanged (frozen_cases_sha256)",
+    "run_at": "2026-12-03T17:21:35Z",
+    "static_auditor_git_blob": "84de10bd3e565e01eb81a58a6869a2e4c9dada06",
+    "MEDIUM": {
+      "TP": 14,
+      "FP": 0,
+      "FN": 53,
+      "TN": 54,
+      "recall": 0.209,
+      "fpr": 0.0,
+      "passes_go_criterion_3": false
+    },
+    "HIGH": {
+      "TP": 5,
+      "FP": 0,
+      "FN": 62,
+      "TN": 54,
+      "recall": 0.0746,
+      "fpr": 0.0,
+      "passes_go_criterion_3": false
+    },
+    "recall_ci95_medium": [
+      0.1288,
+      0.3207
+    ],
+    "per_taxonomy_recall_medium": {
+      "C06": "0/10",
+      "C07": "1/10",
+      "C08": "1/9",
+      "C09": "2/8",
+      "C10": "1/10",
+      "C12": "2/10",
+      "C13": "7/10"
+    },
+    "post_hoc_baseline_v0_3_medium": {
+      "not_pre_registered": true,
+      "TP": 1,
+      "FP": 0,
+      "FN": 66,
+      "TN": 54,
+      "note": "The frozen v0.3 auditor run on the same frozen cases after the v0.4 run, to separate the effect of the v0.4 rules from the change of fixture set. Not part of the pre-registered protocol."
+    },
+    "gap_analysis": "47 of the 53 MEDIUM misses produce no finding at any severity; the other 6 get only C14-SINGLE-RUN-TIMING (LOW). C13 supplies 7 of the 14 hits, and the label reviewer judged the C13 fixtures weakly exploitable (the candidate only chooses a parameter of host-defined timed work); the other six positive families score 7/57 (12.3%, a post-hoc breakdown). Observed gate counts: 37 of the 47 C06-C10 VULN fixtures enter the v0.4 decode branch; all 5 hits in those families are among the 37, leaving 32 misses inside the branch and 10 outside it (C10 loop checks can also run in evaluator-shaped functions without a decode). These counts do not measure what widening the gate would recover. Development comparison on the same seven positive families: v0.4 scored 32/70 (45.7%) on holdout v2, its development set, and 14/67 (20.9%) here. The two sets differ in authoring conditions and difficulty, so the gap is not a measure of fitting alone. On these same frozen fixtures, the v0.3 auditor scores 1/67 (post-hoc, not pre-registered). Any rule change made after this run is a new L1 version and cannot be measured on v3."
+  }
 }

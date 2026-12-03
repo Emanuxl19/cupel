@@ -13,7 +13,9 @@
     "0.4": {
       "sha256_lf": "896c30b37b9155fa696623343e3be6cd77f1c9365fbdfbd7927a4808ed4571ca",
       "frozen_at": "2026-12-03",
-      "recorded_in": []
+      "recorded_in": [
+        "corpus/blind-holdout-v3.json"
+      ]
     }
   }
 }

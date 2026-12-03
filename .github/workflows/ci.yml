@@ -12,6 +12,9 @@ jobs:
   quality:
     runs-on: ubuntu-latest
     timeout-minutes: 10
+    permissions:
+      contents: read
+      actions: read # the pre-registration check reads the CI run that recorded each pre-registration push
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
@@ -45,8 +48,10 @@ jobs:
           if line_pct < 90.0 or branch_pct < 81.0:
               sys.exit(1)
           PY
-      - name: Pre-registration order of frozen holdouts (needs full history)
-        run: python scripts/check_preregistration.py
+      - name: Pre-registration order of frozen holdouts (full history + GitHub run record)
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: python scripts/check_preregistration.py --verify-remote
 
   test:
     runs-on: ubuntu-latest

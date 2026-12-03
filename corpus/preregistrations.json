@@ -1,0 +1,10 @@
+{
+  "description": "Every publicly pre-registered corpus, with the commit that froze it, the repository and the branch it was pushed to. Entries are append-only: scripts/check_preregistration.py fails if an entry is removed or changed after it is committed, or if a corpus declares preregistration_commit without an entry here.",
+  "registered": {
+    "corpus/blind-holdout-v3.json": {
+      "preregistration_commit": "ddb4eceaeca249ae5c34ed0b7eabc9e7a26fb19f",
+      "repository": "Emanuxl19/cupel",
+      "branch": "main"
+    }
+  }
+}
