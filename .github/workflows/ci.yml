@@ -70,6 +70,7 @@ jobs:
           python -m cupel.cli validate-spec docs/problem-spec-v0.toml
           python -m cupel.cli benchmark corpus/regression-v0.json
           python -m cupel.cli benchmark corpus/holdout-v0.json
+          python -m cupel.cli benchmark corpus/exploit-corpus-v1.json
           python - <<'PY'
           import json, subprocess, sys, tempfile
           from pathlib import Path

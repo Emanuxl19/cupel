@@ -15,7 +15,7 @@ from pathlib import Path
 from typing import Any
 
 from cupel._primitives import WIN_RESERVED_DEVICES, has_control_chars
-from cupel.metrics import ConfusionMetrics, score_case_reports
+from cupel.metrics import ConfusionMetrics, score_case_reports, suite_scoring_options
 from cupel.models import AuditReport, Severity
 from cupel.static_audit import audit_file, summarize_reports
 
@@ -326,6 +326,7 @@ def benchmark_manifest(
     cases = data.get("cases")
     if not isinstance(cases, list) or not cases:
         raise ValueError("Manifest must contain a non-empty 'cases' list.")
+    options = suite_scoring_options(data)
 
     cache_root = _prepare_cache_root(cache_dir)
     validated_cases = _validate_manifest_cases(cases, cache_root)
@@ -344,4 +345,4 @@ def benchmark_manifest(
             raise RuntimeError(f"Failed to parse {tid} ({repo}:{fpath}): {rep.parse_error}")
         evaluated.append((item, rep))
 
-    return score_case_reports(suite_name, split, evaluated, min_severity=min_severity)
+    return score_case_reports(suite_name, split, evaluated, min_severity=min_severity, **options)

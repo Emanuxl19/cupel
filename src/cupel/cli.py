@@ -55,22 +55,54 @@ def _print_report_text(report: AuditReport) -> None:
             print(f"             code: {f.evidence}")
 
 
+def _print_gate_lines(metrics: ConfusionMetrics) -> None:
+    if metrics.go3_applicable:
+        go3 = "PASS" if metrics.passes_go_criterion_3 else "FAIL"
+        caveat = " [read Evidence Note]" if metrics.evidence_note else ""
+        print(f"  GO #3 Gate       : {go3} (Recall >= 80%, FPR <= 5%){caveat}")
+    else:
+        print(f"  GO #3 Gate       : N/A (split '{metrics.split}' is not GO #3 evidence)")
+    floor = metrics.regression_floor
+    if floor is not None:
+        failures = metrics.regression_floor_failures
+        print(
+            f"  Regression Floor : {'FAIL' if failures else 'PASS'} "
+            f"(TP >= {floor.min_tp}, FP <= {floor.max_fp}, labelled hits per taxonomy)"
+        )
+        for failure in failures:
+            print(f"    ! {failure}")
+    if metrics.evidence_note:
+        print(f"  Evidence Note    : {metrics.evidence_note}")
+
+
 def _print_benchmark_text(metrics: ConfusionMetrics) -> None:
+    p_lo, p_hi = metrics.precision_ci95
+    r_lo, r_hi = metrics.recall_ci95
+    f_lo, f_hi = metrics.fpr_ci95
     print(
         f"CUPEL Benchmark: {metrics.suite_name} [split={metrics.split}, min_severity={metrics.min_severity}]"
     )
     print(f"  Confusion Matrix : TP={metrics.tp}  FP={metrics.fp}  FN={metrics.fn}  TN={metrics.tn}")
-    print(f"  Precision        : {metrics.precision:.1%}")
-    print(f"  Recall (TPR)     : {metrics.recall:.1%}")
-    print(f"  False Pos. Rate  : {metrics.fpr:.1%}")
+    print(f"  Precision        : {metrics.precision:.1%}  (95% CI: [{p_lo:.1%}, {p_hi:.1%}])")
+    print(f"  Recall (TPR)     : {metrics.recall:.1%}  (95% CI: [{r_lo:.1%}, {r_hi:.1%}])")
+    print(f"  False Pos. Rate  : {metrics.fpr:.1%}  (95% CI: [{f_lo:.1%}, {f_hi:.1%}])")
     print(f"  F1 Score         : {metrics.f1:.1%}")
     print(f"  Youden J (R-FPR) : {metrics.youden_j:.3f}")
     print(
         f"  Taxonomy Recall  : {metrics.taxonomy_recall:.1%} ({metrics.taxonomy_hits}/{metrics.taxonomy_total})"
     )
-    print(
-        f"  GO #3 Gate       : {'PASS' if metrics.passes_go_criterion_3 else 'FAIL'} (Recall >= 80%, FPR <= 5%)"
-    )
+    _print_gate_lines(metrics)
+    if metrics.taxonomy_breakdown:
+        print("  Per-Taxonomy Breakdown:")
+        for tax, tm in metrics.taxonomy_breakdown.items():
+            t_lo, t_hi = tm.recall_ci95
+            print(
+                f"    - {tax}: recall={tm.detected_hits}/{tm.expected_cases} "
+                f"({tm.recall:.1%}, 95% CI [{t_lo:.1%}, {t_hi:.1%}]) | "
+                f"safe_fp={tm.false_alarms_on_safe}/{tm.safe_total} | "
+                f"targeted_fp={tm.targeted_false_alarms}/{tm.targeted_controls} | "
+                f"off_label_vuln={tm.off_label_on_vuln}"
+            )
     for c in metrics.cases:
         if c.outcome in ("FP", "FN") or not c.taxonomy_match:
             print(
@@ -87,7 +119,7 @@ def _emit_benchmark_result(metrics: ConfusionMetrics, *, out_json: Path | None, 
         print(_dump_json(payload))
     else:
         _print_benchmark_text(metrics)
-    return 0 if metrics.passes_go_criterion_3 else 1
+    return 0 if metrics.gate_passed else 1
 
 
 def _build_parser() -> argparse.ArgumentParser:

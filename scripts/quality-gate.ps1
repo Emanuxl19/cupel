@@ -90,6 +90,8 @@ Invoke-Gate "G4 - CUPEL Formal Benchmarks & Spec Validation" {
     if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
     uv run --no-project --python 3.13 python -m cupel.cli benchmark corpus/holdout-v0.json
     if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+    uv run --no-project --python 3.13 python -m cupel.cli benchmark corpus/exploit-corpus-v1.json
+    if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
     uv run --no-project --python 3.13 python -m cupel.cli validate-spec docs/problem-spec-v0.toml
 }
 

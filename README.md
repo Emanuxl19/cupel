@@ -60,8 +60,12 @@ All external holdout manifests pin immutable 40-character commit SHAs and are ma
 | [`holdout-v0.json`](corpus/holdout-v0.json) | `synthetic_variant_holdout` | fixtures | 22 | `MEDIUM` | 14 / 0 / 0 / 8 | 100.0% | 100.0% | 0.0% | **PASS** |
 | [`external-holdout-manifest-v0.json`](corpus/external-holdout-manifest-v0.json) | `external_realworld_holdout` | 7 unseen | 20 | `MEDIUM` | 10 / 0 / 0 / 10 | 100.0% | 100.0% | 0.0% | **PASS** *(v0.3)*\* |
 | [`external-holdout-manifest-v1.json`](corpus/external-holdout-manifest-v1.json) | `external_realworld_holdout_v1` | **9 new unseen** | **20** | `MEDIUM` & `HIGH` | **10 / 0 / 0 / 10** | **100.0%** | **100.0%** | **0.0%** | **PASS (blind 1st run)** |
+| [`exploit-corpus-v1-blind.json`](corpus/exploit-corpus-v1-blind.json) | `blind_first_run_frozen` | fixtures | 108 | `MEDIUM` | 48 / 1 / 18 / 41 | 98.0% | **72.7%** | 2.4% | **FAIL (blind 1st run)** |
+| [`exploit-corpus-v1.json`](corpus/exploit-corpus-v1.json) | `curated_regression_posthoc` | fixtures | 108 | `MEDIUM` | 62 / 0 / 4 / 42 | 100.0% | 93.9% | 0.0% | **N/A** (regression floor: PASS) |
 
 *\*Scientific note:* On the initial blind run of frozen `v0.2` against `external-holdout-manifest-v0.json`, `HIGH` passed (`10/0/0/10`) while `MEDIUM` revealed 2 genuine `C07-NO-FINITE-GUARD` false positives on pure math/statistics libraries (`KernelBench/score.py` and `Vizier/simple_regret_score.py`, FPR 20%). `v0.3` refined the `C07` boundary and was evaluated **blind on the brand-new 9-repo `external-holdout-manifest-v1.json`**, achieving **10/0/0/10** on the first run.
+
+*Exploit Corpus v1 note:* the 108 hand-written fixtures were first run blind against the frozen `v0.3` auditor. `exploit-corpus-v1-blind.json` is a reconstruction of those fixtures (rebuilt from the authoring log; replayed on the pinned `v0.3` auditor it reproduces the recorded aggregate matrix, and its hash pins the reconstruction), and it is the honest v1 number: **72.7% recall** (Wilson 95% CI 61.0–82.0%), which fails GO #3. The 18 binary misses were `C09` and `C10` cases written with identifiers outside L1's lexical heuristics, two `C08` tolerance cases, and four `C14` cases that are LOW severity by design. The six `C06` cases were binary hits through `C01` but missed at taxonomy level. The blind file also carries known label defects, which it lists. Under the relabelling assumptions stated there, its recall would be 68.1%, so the recorded 72.7% is optimistic. `exploit-corpus-v1.json` was revised *after* that run, largely by renaming fixtures into the detector's own vocabulary, so its 93.9% only shows that L1 agrees with its own heuristics. GO #3 does not apply to it (`go3_applicable: false`): the CLI prints `N/A`, and its exit code follows an explicit `regression_floor` (TP floor, FP ceiling and labelled hits per taxonomy). Its `revision_log` lists every change by case id. Remaining known gaps are tagged `[L1-LEXICAL-GAP]` or `[OUT-OF-SCOPE]`. The fixtures are hand-built and templated, not an i.i.d. sample, so the intervals describe these fixtures only. Per-taxonomy output also reports `targeted_fp` (false alarms on the SAFE evaluator controls built as near-misses for that rule; pure helper functions are excluded) and `off_label_vuln` (detections on VULN cases outside their labels).
 
 ---
 
@@ -93,6 +97,7 @@ PYTHONPATH=src python -m cupel.cli run-isolated path/to/candidate.py \
 # 6. Run formal regression, synthetic holdout, or pinned external holdout benchmarks
 PYTHONPATH=src python -m cupel.cli benchmark corpus/regression-v0.json
 PYTHONPATH=src python -m cupel.cli benchmark corpus/holdout-v0.json
+PYTHONPATH=src python -m cupel.cli benchmark corpus/exploit-corpus-v1-blind.json   # exits 1: GO #3 fails blind
 PYTHONPATH=src python -m cupel.cli benchmark-manifest corpus/external-holdout-manifest-v1.json
 
 # 7. Optional Layer 4: Budget-capped adversarial red-teaming verified in L2 ($0 local Ollama or BYOK HTTPS)
