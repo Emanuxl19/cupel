@@ -298,7 +298,11 @@ class TestCupelArchitecture(unittest.TestCase):
         safe_io = SRC_ROOT / "_safe_io.py"
         self.assertTrue(safe_io.exists(), "cupel._safe_io must exist in src/cupel/")
         ext_io, int_io = _parse_imports(safe_io)
-        self.assertEqual(int_io, set(), f"cupel._safe_io must have no internal deps, got: {int_io}")
+        # ``_primitives`` (portable name rules) is itself pinned to zero internal/IO deps above (SPEC-020).
+        self.assertTrue(
+            _top_internal_deps(int_io) <= {"_primitives"},
+            f"cupel._safe_io may only depend on cupel._primitives, got: {int_io}",
+        )
         self.assertEqual(ext_io & FORBIDDEN_STATIC_IMPORTS, set())
         self.assertEqual(_find_direct_calls(safe_io) & FORBIDDEN_EXEC_CALLS, set())
 

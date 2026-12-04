@@ -8,6 +8,8 @@
 
 > **Thesis:** *Program-discovery systems are only as trustworthy as their evaluators. CUPEL makes evaluator trust measurable and enforceable.*
 >
+> **Where the assurance comes from:** the **isolated runner (L2)**, **exact host-side certification (L3)** and the **declarative `problem.toml` contract**. Problem facts (item count, dimensions, objective) live in the contract, never in candidate output, and the score is always recomputed on the host. **L1 is a fast triage filter, not a guarantee:** on the pre-registered blind holdout v3, L1 v0.4 recall at `MEDIUM` is **20.9%** (14/67; 7.5% at `HIGH`) with **0%** false positives among 54 SAFE controls; development-set numbers below are never evidence on their own.
+>
 > **Status (`v0.3.0.dev0` — advanced research prototype):** Ships **Layer 1** (heuristic AST & taint static auditor for Python evaluators), **Layer 2** (JSON-only runner with explicit `subprocess` and OS-level `container` Docker/Podman isolation backends + dynamic exploit PoCs), **Layer 3** (domain-specific exact certificate backends: rational & interval-arithmetic geometry with ULP-bounded monotonic repair, plus exact combinatorial cap sets and matrix-multiplication tensor decompositions), **optional Layer 4** (budget-capped LLM adversarial red-teaming verified deterministically in L2), declarative **`problem.toml`** validation, and an end-to-end pipeline (**`cupel-guard evaluate`** + drop-in **`make_openevolve_evaluator`**) — **100% pure Python 3.11+ stdlib in the core (zero external Python runtime dependencies)**.
 
 ---
@@ -28,6 +30,26 @@ In pass/fail coding benchmarks, a broken test suite leaks a boolean bit. In **co
 - **Reward hacking (`C06`/`C07`/`C10`):** trusting candidate-reported metrics, missing `isfinite` guards (`+inf`/`NaN`), or silent `continue` skips in simulation loops.
 - **Silent mathematical invalidation (`C08`/`C09`):** float64 constraint slack (`1e-6`/`1e-3`) or missing shape/cardinality checks that accept overlapping or infeasible constructions.
 - **Measurement inflation (`C12`/`C13`/`C14`):** memoizing reused timing inputs or timing asynchronous CUDA kernels on CPU without `synchronize()`.
+
+---
+
+## Quickstart (contract-first)
+
+Start from a contract, not from an evaluator. `cupel-guard init` writes a `problem.toml` that already passes `validate-spec`, a `seed.py` baseline that certifies end to end, and a short `README.md`:
+
+```bash
+cupel-guard init packing --template circle-packing --items 26        # certified sum of radii, exactly 26 circles
+cupel-guard init capset  --template cap-set --dimension 8             # FunSearch cap sets in F_3^8 (seed: 256)
+cupel-guard init matmul  --template matmul-tensor --n 2 --m 2 --p 2   # exact rank decompositions (seed: rank 8)
+
+cupel-guard validate-spec matmul/problem.toml
+cupel-guard evaluate matmul/seed.py --spec matmul/problem.toml                            # isolated subprocess
+cupel-guard evaluate matmul/seed.py --spec matmul/problem.toml --sandbox-mode container   # untrusted code
+```
+
+**Isolation:** the scaffolded contracts use `mode = "auto"`, which runs the candidate in an isolated *subprocess* (stripped environment, JSON-only IPC, timeouts). That is **not a security sandbox**: the candidate keeps your user's filesystem and network access, and the contract's `network = "deny"` / `filesystem = "readonly"` are enforced only in container mode. For untrusted, LLM-generated candidates use `--sandbox-mode container` (Docker/Podman, fail-closed) or scaffold with `cupel-guard init ... --sandbox container`.
+
+The contract fixes the facts the certifier checks on the host side: `[certification] expected_items = 26` for circle packing (a candidate returning 27 circles is rejected with `cardinality_mismatch`, no CLI flag needed), `params = { dimension = 8 }` for cap sets and `params = { n = 2, m = 2, p = 2 }` for matrix multiplication, plus the objective. Geometric container sizes are still host options (unit square by default). CLI and API options can only repeat the contract's item count, never change it. The candidate returns the raw artifact only; any score it reports is ignored and recomputed with exact arithmetic on the host. `init` only creates a new directory: it writes the files into a private staging directory and publishes them with one atomic rename, so it never leaves a partial scaffold and never overwrites a file or a non-empty directory (one POSIX corner case: an empty directory created at that exact path in the instant before the rename would be replaced). It does not defend against another process running with your own permissions that renames entries in the parent directory while `init` runs. L1 static auditing remains available as triage (`cupel-guard audit`), but the guarantee is the contract plus L2 and L3.
 
 ---
 
@@ -127,7 +149,7 @@ The fixtures are synthetic and come from one author family, so they are not an i
 
 ---
 
-## Quickstart
+## CLI Reference
 
 ### CLI Commands (Zero External Python Dependencies)
 
@@ -144,9 +166,14 @@ PYTHONPATH=src python -m cupel.cli certify path/to/notebook.ipynb --format json
 # 3. Validate a declarative problem.toml security contract (fail-closed)
 PYTHONPATH=src python -m cupel.cli validate-spec docs/problem-spec-v0.toml
 
-# 4. Run the full fail-closed pipeline (spec -> container/subprocess runner -> host L3 certifier)
+# 4. Run the full fail-closed pipeline (spec -> container/subprocess runner -> host L3 certifier).
+#    Pin the item count in the contract ([certification] expected_items = 26, as `init` does); a
+#    --expected-items flag may only repeat that value (a different value fails with spec_policy_violation).
 PYTHONPATH=src python -m cupel.cli evaluate path/to/candidate.py \
-  --spec docs/problem-spec-v0.toml --sandbox-mode container --expected-items 26 --format json
+  --spec path/to/problem.toml --sandbox-mode container --format json
+
+# 4a. Scaffold a certifiable contract + seed (circle-packing, cap-set or matmul-tensor)
+PYTHONPATH=src python -m cupel.cli init my-problem --template cap-set --dimension 8
 
 # 4b. Exact combinatorial certifiers take their problem dimensions from the contract, never the candidate:
 #     [certification]
@@ -184,10 +211,11 @@ from cupel.adapters import make_shinkaevolve_evaluator
 # OpenEvolve (returns finite JSON-safe {"combined_score": ..., "sum_radii": ..., "certified": 0.0|1.0})
 # combined_score is higher-is-better: the raw score for "maximize", 1/(1+s) for "minimize" (e.g. matmul rank);
 # the raw score stays under the primary metric name. Rejections score 0.0.
+# "packing/problem.toml" comes from `cupel-guard init packing --template circle-packing --items 26`:
+# the item count lives in the contract (certification.expected_items), so no expected_items argument here.
 evaluate = hardened_evaluator(
-    "docs/problem-spec-v0.toml",
+    "packing/problem.toml",
     engine="openevolve",
-    expected_items=26,
     sandbox_mode="container",  # OS-level Docker/Podman isolation on Linux hosts
     allow_repair=False,
 )
@@ -195,8 +223,7 @@ metrics = evaluate("path/to/candidate_program.py")
 
 # ShinkaEvolve native tuple contract (returns (metrics_dict, correct_bool))
 evaluate_shinka = make_shinkaevolve_evaluator(
-    "docs/problem-spec-v0.toml",
-    expected_items=26,
+    "packing/problem.toml",
     sandbox_mode="container",
 )
 shinka_metrics, is_valid = evaluate_shinka("path/to/candidate_program.py")
@@ -212,7 +239,8 @@ Enforced automatically on every push by AST fitness tests in [`tests/test_archit
 - **Strict trust boundaries:**
   - `cupel.models`, `cupel._primitives`, `cupel._notebook`, `cupel.protocols`: pure zero-I/O modules (no `os`, `subprocess`, network, or `exec`/`eval`); `cupel.protocols` defines `@runtime_checkable` plugin contracts (`CertificateBackend`, `ArtifactCertificateBackend`, `IsolationBackend`, `EvaluatorAdapter`, `FindingRule`).
   - `cupel.static_audit` (L1), `cupel.certifier` / `cupel.certifiers` (`interval`, `circle_packing`, `squares`, `tammes`, `cap_set`, `matmul_tensor`, `artifacts`, `notebook_audit`, plus the immutable `BUILTIN_CERTIFICATE_BACKENDS` registry the pipeline dispatches through), `cupel.spec_loader`, `cupel.metrics`: treat all target `.py`/`.ipynb`/`.toml` files as **untrusted text** — never execute candidate code or import `subprocess`/`pickle`/`importlib`/network modules.
-  - `cupel._safe_io`: unified TOCTOU-hardened bounded reader (`O_NOFOLLOW | O_NONBLOCK | O_BINARY`, `ELOOP`, `fstat` + `S_ISREG`) shared by `runner`, `spec_loader`, `dynamic_audit`, and `redteam`.
+  - `cupel._safe_io`: unified TOCTOU-hardened bounded reader (`O_NOFOLLOW | O_NONBLOCK | O_BINARY`, `ELOOP`, `fstat` + `S_ISREG`) shared by `runner`, `spec_loader`, `dynamic_audit`, and `redteam`, plus the atomic new-directory writer used by `cupel-guard init` (private `mkdtemp` staging, `O_CREAT | O_EXCL` files, one `rename` to publish; never overwrites or deletes user entries).
+  - `cupel.templates`: pure contract-first template rendering for `cupel-guard init` (no I/O); template parameters are validated by the target L3 backend itself.
   - `cupel.sandbox` & `cupel.runner` (L2): dual isolation backend (`subprocess` for process isolation only; `container` for OS-level OCI containment with `--network=none`, `--read-only`, `--cap-drop=ALL`, `--memory`, `--pids-limit`, non-root `65534:65534`), bounded $O(1)$-RAM stream draining, JSON-only IPC (no `pickle`), and fail-closed `os._exit(0)` / `OverflowError` / `RecursionError` handling.
   - `cupel.pipeline` & `cupel.adapters`: composes `spec_loader → runner → host-side recomputation (C06) → registry-dispatched L3 certifier (C08)` with exact ULP repair budgets, no silent sandbox downgrade, and eager TOCTOU-immune adapters for OpenEvolve (`OpenEvolveAdapter`) and ShinkaEvolve (`ShinkaEvolveAdapter` / `make_shinkaevolve_evaluator`).
   - `cupel.overhead`: reproducible wall-clock latency benchmark (`cupel-guard bench-overhead`) comparing baseline in-process execution against `subprocess` and `container` isolation modes.

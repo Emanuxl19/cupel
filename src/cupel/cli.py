@@ -4,11 +4,14 @@ from __future__ import annotations
 
 import argparse
 import json
+import re
+import shlex
 import sys
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
+from cupel._safe_io import SafeWriteError, write_new_files
 from cupel.certifier import audit_tao_path
 from cupel.corpus_runner import benchmark_manifest, scan_corpus
 from cupel.dynamic_audit import run_priority1_suite
@@ -20,6 +23,7 @@ from cupel.redteam import BudgetLedger, OpenAICompatClient, run_redteam_loop
 from cupel.runner import reject_json_constant, run_candidate_isolated
 from cupel.spec_loader import load_and_validate_spec
 from cupel.static_audit import audit_file
+from cupel.templates import TEMPLATE_NAMES, describe_templates, render_template
 
 _SEVERITY_CHOICES = [s.value for s in Severity]
 
@@ -179,13 +183,17 @@ def _build_parser() -> argparse.ArgumentParser:
     _add_runner_and_eval_parsers(sub)
     _add_redteam_parser(sub)
     _add_overhead_parser(sub)
+    _add_init_parser(sub)
     return parser
 
 
 def _add_runner_and_eval_parsers(sub: Any) -> None:
     p_run = sub.add_parser(
         "run-isolated",
-        help="Execute an untrusted candidate in an isolated subprocess or OCI container.",
+        help=(
+            "L2 runner diagnostic: execute a candidate in an isolated subprocess or OCI container. "
+            "It does not certify; use `evaluate` for the full contract."
+        ),
     )
     p_run.add_argument("path", type=Path, help="Path to candidate Python file")
     p_run.add_argument("--spec", type=Path, default=None, help="Optional problem.toml contract to enforce")
@@ -326,6 +334,91 @@ def _add_overhead_parser(sub: Any) -> None:
     p_ov.add_argument("--pids-limit", type=int, default=32)
     p_ov.add_argument("--format", choices=["text", "json"], default="text")
     p_ov.add_argument("--out-json", type=Path, default=None)
+
+
+_INIT_INT_RE = re.compile(r"\A[0-9]{1,7}\Z")
+_INIT_PARAM_KEYS = ("items", "dimension", "n", "m", "p")
+
+
+def _add_init_parser(sub: Any) -> None:
+    p_init = sub.add_parser(
+        "init",
+        help="Scaffold a contract-first CUPEL problem (problem.toml + certifiable seed.py + README.md).",
+    )
+    p_init.add_argument(
+        "directory", nargs="?", type=Path, default=None, help="Directory to create (one level)"
+    )
+    p_init.add_argument("--template", default=None, help=f"One of {', '.join(TEMPLATE_NAMES)}")
+    p_init.add_argument("--list", action="store_true", help="List the available templates and exit")
+    p_init.add_argument(
+        "--items", default=None, help="circle-packing: number of circles [1..500] (default 26)"
+    )
+    p_init.add_argument("--dimension", default=None, help="cap-set: dimension of F_3^d [1..10] (default 8)")
+    p_init.add_argument("--n", default=None, help="matmul-tensor: rows of A [1..5] (default 2)")
+    p_init.add_argument("--m", default=None, help="matmul-tensor: cols of A / rows of B [1..5] (default 2)")
+    p_init.add_argument("--p", default=None, help="matmul-tensor: cols of B [1..5] (default 2)")
+    p_init.add_argument(
+        "--sandbox",
+        default="auto",
+        help='Contract sandbox.mode: "auto" (isolated subprocess, not a security sandbox; default) or "container"',
+    )
+    p_init.add_argument("--format", default="text", help="text (default) or json")
+
+
+def _quote_arg(arg: str) -> str:
+    """Literal quoting for the shell that prints it: POSIX sh (shlex) or PowerShell ('' doubling) on Windows."""
+    if sys.platform != "win32":
+        return shlex.quote(arg)
+    if arg and all(ch.isalnum() or ch in "/\\:._+=,@%-" for ch in arg):
+        return arg
+    return "'" + arg.replace("'", "''") + "'"
+
+
+def _init_params(args: argparse.Namespace) -> dict[str, int]:
+    params: dict[str, int] = {}
+    for key in _INIT_PARAM_KEYS:
+        raw = getattr(args, key)
+        if raw is None:
+            continue
+        if not _INIT_INT_RE.match(raw):
+            raise ValueError(f"--{key} must be a decimal integer, got {raw!r}")
+        params[key] = int(raw)
+    return params
+
+
+def _cmd_init(args: argparse.Namespace) -> int:
+    if args.list:
+        for name, summary in describe_templates():
+            print(f"{name:<16} {summary}")
+        return 0
+    if args.directory is None or args.template is None:
+        print("cupel-guard init: DIR and --template are required (or use --list)")
+        return 1
+    if args.format not in ("text", "json"):
+        print(f"cupel-guard init: --format must be text or json, got {args.format!r}")
+        return 1
+    try:
+        files = render_template(args.template, sandbox_mode=args.sandbox, **_init_params(args))
+        written = write_new_files(args.directory, files)
+    except (ValueError, SafeWriteError) as exc:
+        print(f"cupel-guard init: {exc}")
+        return 1
+    spec_path, seed_path = written[0], written[1]  # absolute and resolved: never option-like ("-x/...")
+    next_steps = [
+        ["cupel-guard", "validate-spec", spec_path],
+        ["cupel-guard", "evaluate", seed_path, "--spec", spec_path],
+    ]
+    if args.format == "json":
+        payload = {"template": args.template, "directory": str(args.directory), "files": list(written)}
+        print(_dump_json({**payload, "next_steps": next_steps}))
+        return 0
+    print(f"CUPEL init: {args.template} scaffold created in {args.directory}")
+    for path in written:
+        print(f"  + {path}")
+    print("Next steps:")
+    for argv in next_steps:
+        print("  " + " ".join(_quote_arg(a) for a in argv))
+    return 0
 
 
 def _cmd_audit(args: argparse.Namespace) -> int:
@@ -498,6 +591,11 @@ def _cmd_run_isolated(args: argparse.Namespace) -> int:
             f"CUPEL Isolated Runner: {status} [{run_rep.sandbox_mode}] | {run_rep.candidate_path}::{run_rep.entrypoint} "
             f"({run_rep.duration_seconds:.3f}s)"
         )
+        if args.spec is not None:
+            print(
+                "  note: run-isolated is an L2 runner diagnostic; it does not certify the artifact or check "
+                "certification.expected_items/params. Use `cupel-guard evaluate` for the full contract."
+            )
         if run_rep.ok:
             print(f"  output: {_dump_json(run_rep.output, indent=None)}")
     return 0 if run_rep.ok else 1
@@ -675,6 +773,7 @@ _HANDLERS: dict[str, Callable[[argparse.Namespace], int]] = {
     "evaluate": _cmd_evaluate,
     "redteam": _cmd_redteam,
     "bench-overhead": _cmd_bench_overhead,
+    "init": _cmd_init,
 }
 
 

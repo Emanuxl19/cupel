@@ -3,11 +3,29 @@
 from __future__ import annotations
 
 import math
+import ntpath
 from typing import Any, TypeGuard
 
 WIN_RESERVED_DEVICES: frozenset[str] = frozenset(
     {"CON", "PRN", "AUX", "NUL"} | {f"COM{i}" for i in range(1, 10)} | {f"LPT{i}" for i in range(1, 10)}
 )
+
+
+_WIN_EXTRA_DEVICES: frozenset[str] = frozenset(
+    {"CONIN$", "CONOUT$"} | {f"{p}{d}" for p in ("COM", "LPT") for d in ("¹", "²", "³")}
+)
+
+
+def is_windows_reserved_name(segment: str) -> bool:
+    """Return True iff ``segment`` names a Windows device (``CON``, ``COM1``, ``COM¹``, ``CONIN$`` ...).
+
+    Windows ignores the extension and trailing dots/spaces of the stem (``con .txt`` is ``CON``).
+    """
+    stem = segment.split(".", 1)[0].rstrip(" .").upper()
+    if stem in WIN_RESERVED_DEVICES or stem in _WIN_EXTRA_DEVICES:
+        return True
+    isreserved = getattr(ntpath, "isreserved", None)  # Python 3.13+
+    return bool(isreserved is not None and isreserved(segment))
 
 
 def is_strict_finite_number(val: Any) -> TypeGuard[int | float]:

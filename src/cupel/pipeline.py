@@ -233,20 +233,31 @@ def check_runner_spec_policy(
     return _check_spec_memory_policy(spec, effective_mode, memory_mb)
 
 
+def _optional_certification_error(spec: ProblemSpec) -> str | None:
+    """Certification facts in a contract that disables certification would never be enforced: refuse them.
+
+    Precedence: the item count, then params (both ``invalid_spec_params``), then a listed certifier.
+    """
+    if spec.expected_items is not None:
+        return (
+            "invalid_spec_params: certification.expected_items requires certification.required = true "
+            "and a certifier"
+        )
+    if spec.certification_params:
+        return (
+            "invalid_spec_params: certification.params requires certification.required = true and a certifier"
+        )
+    if spec.certifiers:
+        return (
+            "unsupported_spec_policy: certification.certifiers must be empty when "
+            "certification.required = false (a listed certifier would never run)"
+        )
+    return None
+
+
 def _validate_certifiers_policy(spec: ProblemSpec) -> tuple[str | None, str | None]:
     if not spec.certification_required:
-        if spec.certifiers:
-            return (
-                None,
-                "unsupported_spec_policy: certification.certifiers must be empty when "
-                "certification.required = false (a listed certifier would never run)",
-            )
-        if spec.certification_params:
-            return (
-                None,
-                "invalid_spec_params: certification.params requires certification.required = true and a certifier",
-            )
-        return None, None
+        return None, _optional_certification_error(spec)
     if not spec.certifiers:
         return None, "unsupported_certifier: certification is required but certifiers list is empty"
     for name in spec.certifiers:
@@ -274,6 +285,12 @@ def _validate_certifiers_policy(spec: ProblemSpec) -> tuple[str | None, str | No
     params_err = backend.validate_params(dict(spec.certification_params))
     if params_err is not None:
         return None, f"invalid_spec_params: {params_err}"
+    if spec.expected_items is not None and not backend.min_items <= spec.expected_items <= backend.max_items:
+        return (
+            None,
+            f"invalid_spec_params: certification.expected_items {spec.expected_items} is outside "
+            f"[{backend.min_items}, {backend.max_items}] for certifier {chosen!r}",
+        )
     return chosen, None
 
 
@@ -346,6 +363,22 @@ def _validate_pipeline_config(
     certifier_name, cert_err = _validate_certifiers_policy(spec)
     if cert_err is not None:
         return None, cert_err
+    if spec.expected_items is not None and (expected_items is None or is_strict_int(expected_items)):
+        # The contract owns the item count: an int override may only repeat it (checked before any range
+        # rule, so 501 vs a contract of 26 is a policy conflict). Non-int overrides fall through to invalid_input.
+        if expected_items is not None and expected_items != spec.expected_items:
+            # Bounded formatting: str() of an int above ~4300 digits raises ValueError in CPython.
+            shown = (
+                str(expected_items)
+                if expected_items.bit_length() <= 64
+                else f"<{expected_items.bit_length()}-bit int>"
+            )
+            return (
+                None,
+                f"spec_policy_violation: --expected-items {shown} conflicts with "
+                f"spec certification.expected_items {spec.expected_items}",
+            )
+        expected_items = spec.expected_items
     dims, opt_err = _validate_common_options(
         expected_items=expected_items,
         max_output_bytes=max_output_bytes,

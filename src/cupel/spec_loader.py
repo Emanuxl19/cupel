@@ -18,10 +18,10 @@ from pathlib import Path, PurePosixPath, PureWindowsPath
 from typing import Any, TypeGuard
 
 from cupel._primitives import (
-    WIN_RESERVED_DEVICES,
     has_control_chars,
     is_strict_finite_number,
     is_strict_int,
+    is_windows_reserved_name,
 )
 from cupel._safe_io import SafeReadError, read_regular_file_bounded
 
@@ -51,7 +51,9 @@ _ALLOWED_SECTION_KEYS: dict[str, frozenset[str]] = {
     "sandbox": frozenset(
         {"mode", "network", "env_allowlist", "filesystem", "timeout_seconds", "memory_mb", "ipc"}
     ),
-    "certification": frozenset({"required", "certifiers", "exact_tolerance", "auto_repair_ulps", "params"}),
+    "certification": frozenset(
+        {"required", "certifiers", "exact_tolerance", "auto_repair_ulps", "params", "expected_items"}
+    ),
     "budget": frozenset({"max_llm_cost_usd", "max_iterations", "seeds", "track_tokens_by_role"}),
 }
 
@@ -61,6 +63,7 @@ _MIN_MEMORY_MB = 16
 _MAX_MEMORY_MB = 1_048_576
 _MAX_EXACT_TOLERANCE = 1e-6
 _MAX_CERT_PARAMS = 16
+_MAX_CONTRACT_ITEMS = 1_000_000
 _MAX_CERT_PARAM_STR = 64
 _INT64_BOUND = 2**63
 _CERT_PARAM_KEY_RE = re.compile(r"\A[a-z][a-z0-9_]{0,31}\Z")
@@ -120,6 +123,7 @@ class ProblemSpec:
     auto_repair_ulps: int = 0
     adapters: tuple[tuple[str, str], ...] = ()
     certification_params: tuple[tuple[str, CertParamValue], ...] = ()
+    expected_items: int | None = None
 
     def to_dict(self) -> dict[str, Any]:
         payload = asdict(self)
@@ -166,7 +170,7 @@ def _is_safe_relative_path(raw: Any) -> bool:
     for seg in normalized.split("/"):
         if seg in ("", ".", "..") or seg.endswith((" ", ".")):
             return False
-        if seg.split(".", 1)[0].upper() in WIN_RESERVED_DEVICES:
+        if is_windows_reserved_name(seg):
             return False
 
     win_p = PureWindowsPath(raw)
@@ -482,6 +486,23 @@ def _validate_cert_params(raw: Any, add: _AddIssue) -> tuple[tuple[str, CertPara
     return tuple(sorted(pairs, key=lambda kv: kv[0]))
 
 
+def _validate_cert_expected_items(data: dict[str, Any], add: _AddIssue) -> int | None:
+    """Validate ``[certification] expected_items``: the artifact item count is a host fact (SPEC-020)."""
+    cert = data.get("certification")
+    if not isinstance(cert, dict) or "expected_items" not in cert:
+        return None
+    raw = cert["expected_items"]
+    if not is_strict_int(raw) or not 1 <= raw <= _MAX_CONTRACT_ITEMS:
+        add(
+            "SPEC-CERT-EXPECTED-ITEMS",
+            "certification.expected_items",
+            "HIGH",
+            f"certification.expected_items must be an int in [1, {_MAX_CONTRACT_ITEMS}], got {type(raw).__name__}.",
+        )
+        return None
+    return int(raw)
+
+
 def _validate_certification(
     data: dict[str, Any], domain: str, add: _AddIssue
 ) -> tuple[bool, float, tuple[str, ...], int, tuple[tuple[str, CertParamValue], ...]]:
@@ -711,6 +732,7 @@ def validate_spec_dict(
     cert_required, exact_tol, certifiers_tuple, auto_repair_ulps, cert_params = _validate_certification(
         data, domain, add
     )
+    contract_items = _validate_cert_expected_items(data, add)
     max_cost, max_iter, seeds_tuple = _validate_budget(data, add)
     adapter_pairs = _validate_adapters(data, add)
 
@@ -746,6 +768,7 @@ def validate_spec_dict(
         auto_repair_ulps=auto_repair_ulps,
         adapters=adapter_pairs,
         certification_params=cert_params,
+        expected_items=contract_items,
     )
     return SpecValidationReport(valid=True, path=source_path, spec=spec, issues=())
 
