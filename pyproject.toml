@@ -1,21 +1,58 @@
 [build-system]
-requires = ["setuptools>=68"]
+requires = ["setuptools>=77"]
 build-backend = "setuptools.build_meta"
 
 [project]
 name = "cupel-guard"
-version = "0.3.0.dev0"
-description = "Evaluation firewall for Python-based program discovery: static auditing, OS-level container isolation, and exact geometric certification"
+version = "0.4.0"
+description = "Evaluation firewall for Python-based program discovery: static auditing, OS-level isolation, exact geometric and combinatorial certification, and contract-first scaffolding"
 readme = "README.md"
-license = { text = "Apache-2.0" }
+license = "Apache-2.0"
+license-files = ["LICENSE"]
 requires-python = ">=3.11"
 dependencies = []
+maintainers = [{ name = "Emanuxl19" }]
+keywords = [
+    "program-discovery",
+    "llm",
+    "security",
+    "sandbox",
+    "verification",
+    "certification",
+    "static-analysis",
+    "interval-arithmetic",
+    "openevolve",
+    "shinkaevolve",
+]
+classifiers = [
+    "Development Status :: 3 - Alpha",
+    "Intended Audience :: Science/Research",
+    "Intended Audience :: Developers",
+    "Operating System :: OS Independent",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Topic :: Security",
+    "Topic :: Scientific/Engineering",
+    "Typing :: Typed",
+]
+
+[project.urls]
+Homepage = "https://github.com/Emanuxl19/cupel"
+Repository = "https://github.com/Emanuxl19/cupel"
+Issues = "https://github.com/Emanuxl19/cupel/issues"
+Changelog = "https://github.com/Emanuxl19/cupel/blob/v0.4.0/CHANGELOG.md"
+Security = "https://github.com/Emanuxl19/cupel/blob/v0.4.0/SECURITY.md"
 
 [project.scripts]
 cupel-guard = "cupel.cli:main"
 
 [tool.setuptools.packages.find]
 where = ["src"]
+
+[tool.setuptools.package-data]
+cupel = ["py.typed"]
 
 [tool.ruff]
 target-version = "py311"

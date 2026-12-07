@@ -1,0 +1,211 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*.*.*"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
+        with:
+          python-version: "3.13"
+      - name: Install pinned build, setuptools, and twine tools
+        run: python -m pip install --no-cache-dir "build==1.6.1" "setuptools==84.2.1" "twine==7.0.0"
+      - name: Verify version metadata and tag match
+        env:
+          GITHUB_EVENT_NAME: ${{ github.event_name }}
+          GITHUB_REF_TYPE: ${{ github.ref_type }}
+          GITHUB_REF_NAME: ${{ github.ref_name }}
+        run: python scripts/verify_release.py verify-tag
+      - name: Build deterministic sdist and wheel into a fresh dist directory
+        env:
+          PYTHONWARNINGS: "error::UserWarning,error::DeprecationWarning"
+        run: |
+          rm -rf dist
+          EPOCH="$(git log -1 --pretty=%ct)"
+          VERSION="$(python -c 'import tomllib; print(tomllib.load(open("pyproject.toml", "rb"))["project"]["version"])')"
+          SOURCE_DATE_EPOCH="$EPOCH" python -m build --no-isolation --outdir dist
+          python scripts/verify_release.py normalize-sdist --sdist "dist/cupel_guard-${VERSION}.tar.gz" --source-date-epoch "$EPOCH"
+      - name: Verify exact distribution files and run twine check --strict
+        run: |
+          VERSION="$(python -c 'import tomllib; print(tomllib.load(open("pyproject.toml", "rb"))["project"]["version"])')"
+          python scripts/verify_release.py verify-dist --dist-dir dist --version "$VERSION"
+          twine check --strict "dist/cupel_guard-${VERSION}-py3-none-any.whl" "dist/cupel_guard-${VERSION}.tar.gz"
+      - name: Upload validated dist artifacts
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release-dist
+          path: dist/
+          if-no-files-found: error
+          retention-days: 7
+
+  smoke:
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    strategy:
+      fail-fast: true
+      matrix:
+        python-version: ["3.11", "3.13"]
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
+        with:
+          python-version: ${{ matrix.python-version }}
+      - name: Download dist artifact
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: release-dist
+          path: dist/
+      - name: Verify dist artifact, install wheel in fresh venv, and run release smoke test
+        env:
+          PYTHONNOUSERSITE: "1"
+        run: |
+          VERSION="$(python -c 'import tomllib; print(tomllib.load(open("pyproject.toml", "rb"))["project"]["version"])')"
+          python scripts/verify_release.py verify-dist --dist-dir dist --version "$VERSION"
+          python -m venv /tmp/cupel-smoke-venv
+          /tmp/cupel-smoke-venv/bin/python -m pip install --no-deps --no-index "dist/cupel_guard-${VERSION}-py3-none-any.whl"
+          /tmp/cupel-smoke-venv/bin/python scripts/smoke_release.py --expected-version "$VERSION"
+
+  publish-testpypi:
+    needs: [build, smoke]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    environment:
+      name: testpypi
+      url: https://test.pypi.org/p/cupel-guard
+    permissions:
+      id-token: write
+    steps:
+      - name: Download dist artifact
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: release-dist
+          path: dist/
+      - name: Verify exact two-file dist and copy to upload staging directory
+        run: |
+          python3 - <<'PY'
+          import re, shutil, sys
+          from pathlib import Path
+          dist = Path("dist")
+          entries = sorted(dist.iterdir(), key=lambda p: p.name)
+          if len(entries) != 2 or any(e.is_symlink() or not e.is_file() for e in entries):
+              sys.exit(f"Expected exactly 2 regular files in dist/, got {[e.name for e in entries]}")
+          whl = next((e.name for e in entries if e.name.endswith("-py3-none-any.whl")), None)
+          m = re.fullmatch(r"cupel_guard-([0-9A-Za-z._+-]+)-py3-none-any\.whl", whl or "")
+          if not m or f"cupel_guard-{m.group(1)}.tar.gz" not in {e.name for e in entries}:
+              sys.exit(f"Unexpected distribution filenames in dist/: {[e.name for e in entries]}")
+          staging = Path("upload_dist")
+          if staging.exists():
+              shutil.rmtree(staging)
+          staging.mkdir()
+          for entry in entries:
+              shutil.copy2(entry, staging / entry.name)
+          PY
+      - name: Publish distributions to TestPyPI (OIDC Trusted Publishing)
+        uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # v1.14.3
+        with:
+          repository-url: https://test.pypi.org/legacy/
+          packages-dir: upload_dist/
+          skip-existing: true
+          print-hash: true
+      - name: Verify TestPyPI serves exact matching SHA256 digests against untouched dist/
+        run: |
+          python3 - <<'PY'
+          import hashlib, json, re, sys, time, urllib.error, urllib.request
+          from pathlib import Path
+
+          entries = sorted(Path("dist").iterdir(), key=lambda p: p.name)
+          if len(entries) != 2 or any(e.is_symlink() or not e.is_file() for e in entries):
+              sys.exit(f"Expected 2 regular files in dist/, got {[e.name for e in entries]}")
+          whl = next((e for e in entries if e.name.endswith("-py3-none-any.whl")), None)
+          m = re.fullmatch(r"cupel_guard-([0-9A-Za-z._+-]+)-py3-none-any\.whl", whl.name if whl else "")
+          if not m:
+              sys.exit(f"Cannot infer version from dist/: {[e.name for e in entries]}")
+          version = m.group(1)
+          expected_names = {f"cupel_guard-{version}-py3-none-any.whl", f"cupel_guard-{version}.tar.gz"}
+          if {e.name for e in entries} != expected_names:
+              sys.exit(f"Unexpected dist/ filenames: {[e.name for e in entries]}")
+
+          local_digests = {e.name: hashlib.sha256(e.read_bytes()).hexdigest() for e in entries}
+          url = f"https://test.pypi.org/pypi/cupel-guard/{version}/json"
+          last_err = None
+          for attempt in range(1, 7):
+              try:
+                  req = urllib.request.Request(url, headers={"Accept": "application/json", "User-Agent": "cupel-guard-release"})
+                  with urllib.request.urlopen(req, timeout=20) as resp:
+                      if getattr(resp, "status", 200) != 200:
+                          raise ValueError(f"Unexpected HTTP status {resp.status}")
+                      data = json.loads(resp.read(2_000_000).decode("utf-8"))
+                  if not isinstance(data, dict) or not isinstance(data.get("urls"), list):
+                      raise ValueError("Malformed TestPyPI JSON response")
+                  remote = {
+                      u["filename"]: u["digests"]["sha256"]
+                      for u in data["urls"]
+                      if isinstance(u, dict)
+                      and isinstance(u.get("filename"), str)
+                      and isinstance(u.get("digests"), dict)
+                      and isinstance(u["digests"].get("sha256"), str)
+                  }
+                  missing = sorted(set(local_digests) - set(remote))
+                  if missing:
+                      raise ValueError(f"Missing files on TestPyPI: {missing}")
+                  for name, sha in local_digests.items():
+                      if remote[name] != sha:
+                          sys.exit(f"TestPyPI digest mismatch for {name}: remote={remote[name]} != local={sha}")
+                  print(f"Verified TestPyPI SHA256 digests match local dist/ for cupel-guard=={version}")
+                  sys.exit(0)
+              except (urllib.error.URLError, TimeoutError, ValueError, KeyError) as exc:
+                  last_err = exc
+                  if attempt < 6:
+                      time.sleep(5)
+          sys.exit(f"Failed to verify TestPyPI digests for cupel-guard=={version}: {last_err}")
+          PY
+
+  publish-pypi:
+    needs: [build, smoke, publish-testpypi]
+    if: github.event_name == 'push' && github.ref_type == 'tag' && startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    environment:
+      name: pypi
+      url: https://pypi.org/p/cupel-guard
+    permissions:
+      id-token: write
+    steps:
+      - name: Download dist artifact
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: release-dist
+          path: dist/
+      - name: Verify only the two expected distribution files are staged
+        run: |
+          python3 - <<'PY'
+          import re, sys
+          from pathlib import Path
+          entries = sorted(Path("dist").iterdir(), key=lambda p: p.name)
+          if len(entries) != 2 or any(e.is_symlink() or not e.is_file() for e in entries):
+              sys.exit(f"Expected exactly 2 regular files in dist/, got {[e.name for e in entries]}")
+          whl = next((e.name for e in entries if e.name.endswith("-py3-none-any.whl")), None)
+          m = re.fullmatch(r"cupel_guard-([0-9A-Za-z._+-]+)-py3-none-any\.whl", whl or "")
+          if not m or f"cupel_guard-{m.group(1)}.tar.gz" not in {e.name for e in entries}:
+              sys.exit(f"Unexpected distribution filenames in dist/: {[e.name for e in entries]}")
+          PY
+      - name: Publish distributions to PyPI (OIDC Trusted Publishing)
+        uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # v1.14.3
+        with:
+          packages-dir: dist/
+          print-hash: true

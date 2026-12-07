@@ -14,7 +14,6 @@ import ast
 import errno
 import io
 import json
-import re
 import stat
 import tempfile
 import tomllib
@@ -297,22 +296,31 @@ class TestStructuralHardeningRegressions(unittest.TestCase):
         self.assertIn("line_pct < 90.0 or branch_pct < 81.0", ci_text)
 
         # Every GitHub Action `uses:` across workflows must be pinned to a 40-char commit SHA,
-        # and every `actions/checkout` step must set `persist-credentials: false`.
-        for wf_name in ("ci.yml", "l2-linux.yml"):
+        # and every individual `actions/checkout` step must set `with.persist-credentials: false`.
+        from test_release_v040 import _parse_workflow_yaml
+
+        for wf_name in ("ci.yml", "l2-linux.yml", "release.yml"):
             wf_text = (repo_root / ".github" / "workflows" / wf_name).read_text(encoding="utf-8")
-            uses_refs = re.findall(r"uses:\s*([^\s#]+)", wf_text)
+            parsed = _parse_workflow_yaml(wf_text)
+            uses_refs: list[str] = []
+            for job_name, job in parsed["jobs"].items():
+                for idx, step in enumerate(job["steps"]):
+                    uses = step.get("uses")
+                    if not uses:
+                        continue
+                    uses_refs.append(uses)
+                    self.assertRegex(
+                        uses,
+                        r"@[0-9a-f]{40}\Z",
+                        f"Action {uses!r} in {wf_name}:{job_name}[{idx}] must be pinned to a 40-char commit SHA",
+                    )
+                    if uses.startswith("actions/checkout@"):
+                        self.assertEqual(
+                            step.get("with", {}).get("persist-credentials"),
+                            "false",
+                            f"Checkout step {wf_name}:{job_name}[{idx}] must set persist-credentials: false",
+                        )
             self.assertGreaterEqual(len(uses_refs), 2)
-            for ref in uses_refs:
-                self.assertRegex(
-                    ref,
-                    r"@[0-9a-f]{40}\Z",
-                    f"Action {ref!r} in {wf_name} must be pinned to a 40-char commit SHA",
-                )
-            self.assertEqual(
-                wf_text.count("persist-credentials: false"),
-                wf_text.count("uses: actions/checkout@"),
-                f"Every actions/checkout in {wf_name} must set persist-credentials: false",
-            )
 
 
 if __name__ == "__main__":

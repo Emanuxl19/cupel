@@ -11,6 +11,7 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
+from cupel import __version__
 from cupel._safe_io import SafeWriteError, write_new_files
 from cupel.certifier import audit_tao_path
 from cupel.corpus_runner import benchmark_manifest, scan_corpus
@@ -133,6 +134,7 @@ def _build_parser() -> argparse.ArgumentParser:
         prog="cupel-guard",
         description="CUPEL (cupel-guard) — local-first Python evaluator auditing, isolation, and certification.",
     )
+    parser.add_argument("--version", action="version", version=f"%(prog)s {__version__}")
     sub = parser.add_subparsers(dest="command", required=True)
 
     p_audit = sub.add_parser("audit", help="Run L1 static audit on a Python evaluator or notebook.")
