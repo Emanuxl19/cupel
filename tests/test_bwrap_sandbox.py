@@ -1023,8 +1023,19 @@ class TestLiveBwrapEscapeResistance(unittest.TestCase):
                     "        ctypes.c_char_p(args['key_name'].encode('utf-8')),\n"
                     "        ctypes.c_long(0),\n"
                     "    )\n"
-                    "    proc_keys = Path('/proc/keys').read_bytes() if Path('/proc/keys').exists() else b''\n"
-                    "    return {'res': int(res), 'errno': int(ctypes.get_errno()), 'proc_keys_len': len(proc_keys)}\n",
+                    "    key_errno = int(ctypes.get_errno())\n"
+                    "    proc_keys_errno = 0\n"
+                    "    proc_keys_len = -1\n"
+                    "    try:\n"
+                    "        proc_keys_len = len(Path('/proc/keys').read_bytes())\n"
+                    "    except OSError as exc:\n"
+                    "        proc_keys_errno = int(exc.errno or 0)\n"
+                    "    return {\n"
+                    "        'res': int(res),\n"
+                    "        'errno': key_errno,\n"
+                    "        'proc_keys_len': proc_keys_len,\n"
+                    "        'proc_keys_errno': proc_keys_errno,\n"
+                    "    }\n",
                     encoding="utf-8",
                 )
                 rep = run_candidate_isolated(
@@ -1044,10 +1055,11 @@ class TestLiveBwrapEscapeResistance(unittest.TestCase):
                     getattr(errno, "ENOKEY", 126),
                     msg=f"Expected ENOKEY when searching isolated session keyring, got: {rep.output}",
                 )
-                self.assertEqual(
-                    rep.output["proc_keys_len"],
-                    0,
-                    msg=f"/proc/keys must be masked to /dev/null (0 bytes), got {rep.output}",
+                # --ro-bind /dev/null /proc/keys mounts a char dev under MS_NODEV -> EACCES (or 0 bytes if absent/empty)
+                self.assertTrue(
+                    rep.output["proc_keys_errno"] in (errno.EACCES, errno.ENOENT)
+                    or rep.output["proc_keys_len"] == 0,
+                    msg=f"/proc/keys must be unreadable (EACCES/ENOENT) or empty (0 bytes), got {rep.output}",
                 )
         finally:
             libc.syscall(
