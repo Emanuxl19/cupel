@@ -15,15 +15,22 @@ from typing import Any
 from cupel.certifier import get_certificate_backend
 
 TEMPLATE_NAMES = ("cap-set", "circle-packing", "matmul-tensor")
-SANDBOX_MODES = ("auto", "container")
+SANDBOX_MODES = ("auto", "bwrap", "container")
 
 _SANDBOX_COMMENTS = {
     "auto": (
         '# mode = "auto" runs the candidate in an isolated *subprocess*: stripped environment, JSON-only IPC,\n'
         "# timeouts and output caps. It is NOT a security sandbox: the candidate keeps the invoking user's\n"
         "# filesystem and network access, so network/filesystem below are enforced only with\n"
-        '# mode = "container" (Docker/Podman, fail-closed if unavailable). For untrusted, LLM-generated\n'
-        "# candidates use `cupel-guard evaluate ... --sandbox-mode container` or `init --sandbox container`.\n"
+        '# mode = "bwrap" (Linux rootless namespaces) or mode = "container" (Docker/Podman, fail-closed).\n'
+        "# For untrusted, LLM-generated candidates use `--sandbox-mode bwrap|container` or `init --sandbox bwrap|container`.\n"
+    ),
+    "bwrap": (
+        '# mode = "bwrap" runs every candidate in a Linux-only rootless Bubblewrap (>= 0.8.0) namespace sandbox:\n'
+        "# no network, mandatory --unshare-user + --disable-userns + --as-pid-1, empty launch env, allowlist-only\n"
+        "# read-only mounts (zero writable host inodes; pipe IPC), fresh /proc, byte-capped --tmpfs /tmp,\n"
+        "# --remount-ro /, dropped caps, session keyring isolation, and lowered RLIMIT_AS/NPROC/FSIZE/CPU\n"
+        "# (POSIX rlimits, not cgroups; no seccomp or /tmp noexec). Fails closed if unavailable, setuid, or UID 0.\n"
     ),
     "container": (
         '# mode = "container" runs every candidate in an OCI container (Docker/Podman): no network, read-only\n'
@@ -117,8 +124,8 @@ def _header(command: str) -> str:
 def _problem_toml(
     command: str, problem: str, objective: str, metric: str, certification: str, sandbox_mode: str
 ) -> str:
-    if sandbox_mode == "container":
-        command += " --sandbox container"
+    if sandbox_mode in {"bwrap", "container"}:
+        command += f" --sandbox {sandbox_mode}"
     candidate_and_sandbox = _SANDBOX_AND_CANDIDATE.format(
         objective=objective, metric=metric, mode=sandbox_mode, sandbox_comment=_SANDBOX_COMMENTS[sandbox_mode]
     )
@@ -263,12 +270,19 @@ def _readme(name: str, facts: str, sandbox_mode: str) -> str:
             '`problem.toml` sets `mode = "container"`: every evaluation runs in an OCI container (Docker/Podman) and\n'
             "fails closed when no container runtime is available."
         )
+    elif sandbox_mode == "bwrap":
+        isolation = (
+            '`problem.toml` sets `mode = "bwrap"`: every evaluation runs in a Linux-only rootless Bubblewrap\n'
+            "namespace sandbox (no network, allowlisted read-only binds, fresh `/proc`, lowered `RLIMIT_AS` /\n"
+            "`RLIMIT_NPROC` / `RLIMIT_FSIZE` / `RLIMIT_CPU`) and fails closed when `bwrap` is unavailable or on\n"
+            "non-Linux hosts. For cgroup-enforced memory/CPU/PID isolation, pass `--sandbox-mode container`."
+        )
     else:
         isolation = (
             '`problem.toml` sets `mode = "auto"`, which runs the candidate in an isolated subprocess. That is not a\n'
             "security sandbox (it keeps your user's filesystem and network access). For untrusted, LLM-generated\n"
-            "candidates add `--sandbox-mode container` (Docker/Podman) to `evaluate`, or scaffold with\n"
-            "`cupel-guard init ... --sandbox container`."
+            "candidates add `--sandbox-mode bwrap` (Linux rootless namespaces) or `--sandbox-mode container`\n"
+            "(Docker/Podman) to `evaluate`, or scaffold with `cupel-guard init ... --sandbox bwrap|container`."
         )
     return f"""\
 # CUPEL scaffold: `{name}`

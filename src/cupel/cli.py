@@ -193,8 +193,8 @@ def _add_runner_and_eval_parsers(sub: Any) -> None:
     p_run = sub.add_parser(
         "run-isolated",
         help=(
-            "L2 runner diagnostic: execute a candidate in an isolated subprocess or OCI container. "
-            "It does not certify; use `evaluate` for the full contract."
+            "L2 runner diagnostic: execute a candidate in an isolated subprocess, Linux bwrap sandbox, "
+            "or OCI container. It does not certify; use `evaluate` for the full contract."
         ),
     )
     p_run.add_argument("path", type=Path, help="Path to candidate Python file")
@@ -207,9 +207,12 @@ def _add_runner_and_eval_parsers(sub: Any) -> None:
     p_run.add_argument("--max-bytes", type=int, default=1_048_576, help="Max IPC JSON payload bytes")
     p_run.add_argument(
         "--sandbox-mode",
-        choices=["subprocess", "container"],
+        choices=["subprocess", "bwrap", "container"],
         default=None,
-        help="Isolation backend: 'subprocess' (process only, NOT hostile-safe) or 'container' (OCI OS sandbox)",
+        help=(
+            "Isolation backend: 'subprocess' (process only, NOT hostile-safe), "
+            "'bwrap' (Linux rootless namespace sandbox), or 'container' (OCI OS sandbox)"
+        ),
     )
     p_run.add_argument(
         "--container-image",
@@ -220,9 +223,11 @@ def _add_runner_and_eval_parsers(sub: Any) -> None:
         "--memory-mb",
         type=int,
         default=None,
-        help="Container memory limit in MiB (<= spec sandbox.memory_mb when --spec is set)",
+        help="Sandbox memory limit in MiB for bwrap/container (<= spec sandbox.memory_mb when --spec is set)",
     )
-    p_run.add_argument("--pids-limit", type=int, default=64, help="Container max PIDs limit")
+    p_run.add_argument(
+        "--pids-limit", type=int, default=64, help="Sandbox max PIDs limit for bwrap/container"
+    )
     p_run.add_argument(
         "--require-key",
         action="append",
@@ -255,18 +260,23 @@ def _add_runner_and_eval_parsers(sub: Any) -> None:
     )
     p_eval.add_argument(
         "--sandbox-mode",
-        choices=["subprocess", "container"],
+        choices=["subprocess", "bwrap", "container"],
         default=None,
-        help="Isolation backend override ('container' for OS-level OCI sandbox; cannot downgrade spec)",
+        help=(
+            "Isolation backend override ('bwrap' for Linux rootless namespaces or 'container' for OCI sandbox; "
+            "cannot downgrade spec)"
+        ),
     )
     p_eval.add_argument("--container-image", default="python:3.13-slim", help="OCI image for container mode")
     p_eval.add_argument(
         "--memory-mb",
         type=int,
         default=None,
-        help="Container memory limit in MiB (<= spec sandbox.memory_mb)",
+        help="Sandbox memory limit in MiB for bwrap/container (<= spec sandbox.memory_mb)",
     )
-    p_eval.add_argument("--pids-limit", type=int, default=64, help="Container max PIDs limit")
+    p_eval.add_argument(
+        "--pids-limit", type=int, default=64, help="Sandbox max PIDs limit for bwrap/container"
+    )
     p_eval.add_argument("--format", choices=["text", "json"], default="text")
 
 
@@ -329,7 +339,7 @@ def _add_overhead_parser(sub: Any) -> None:
     p_ov.add_argument(
         "--modes",
         default="subprocess",
-        help="Comma-separated isolation modes from {subprocess,container}",
+        help="Comma-separated isolation modes from {subprocess,bwrap,container}",
     )
     p_ov.add_argument("--container-image", default="python:3.13-slim")
     p_ov.add_argument("--memory-mb", type=int, default=128)
@@ -362,7 +372,10 @@ def _add_init_parser(sub: Any) -> None:
     p_init.add_argument(
         "--sandbox",
         default="auto",
-        help='Contract sandbox.mode: "auto" (isolated subprocess, not a security sandbox; default) or "container"',
+        help=(
+            'Contract sandbox.mode: "auto" (isolated subprocess, not a security sandbox; default), '
+            '"bwrap" (Linux rootless namespaces), or "container" (OCI)'
+        ),
     )
     p_init.add_argument("--format", default="text", help="text (default) or json")
 
@@ -558,11 +571,11 @@ def _cmd_run_isolated(args: argparse.Namespace) -> int:
         entrypoint = spec.entrypoint
         if args.timeout is None:
             timeout_sec = spec.timeout_seconds
-        if args.sandbox_mode is None and spec.sandbox_mode == "container":
-            sandbox_mode = "container"
+        if args.sandbox_mode is None and spec.sandbox_mode in {"container", "bwrap"}:
+            sandbox_mode = spec.sandbox_mode
         memory_mb = (
             (args.memory_mb if args.memory_mb is not None else spec.memory_mb)
-            if sandbox_mode == "container"
+            if sandbox_mode in {"container", "bwrap"}
             else 256
         )
         if spec.primary_metric not in req_keys:

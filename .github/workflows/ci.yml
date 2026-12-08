@@ -122,7 +122,7 @@ jobs:
           PY
 
   container-sandbox:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
@@ -131,6 +131,33 @@ jobs:
       - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
         with:
           python-version: "3.13"
+      - name: Install Bubblewrap (bwrap) and scoped Ubuntu 24.04 AppArmor profile
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends bubblewrap apparmor-profiles
+          sudo install -m 0644 /usr/share/apparmor/extra-profiles/bwrap-userns-restrict /etc/apparmor.d/bwrap-userns-restrict
+          sudo apparmor_parser -r /etc/apparmor.d/bwrap-userns-restrict
+          bwrap --version
+      - name: Preflight rootless bwrap with CUPEL full command & selected Python
+        env:
+          PYTHONPATH: src
+        run: |
+          python - <<'PY'
+          import tempfile
+          from pathlib import Path
+          from cupel.runner import run_candidate_isolated
+          with tempfile.TemporaryDirectory() as tmp:
+              cand = Path(tmp) / "preflight.py"
+              cand.write_text("def evaluate():\n    return {'score': 1.0}\n", encoding="utf-8")
+              rep = run_candidate_isolated(cand, sandbox_mode="bwrap", memory_mb=256, pids_limit=32)
+              assert rep.ok and rep.output == {"score": 1.0}, f"bwrap preflight failed: {rep}"
+          print("Rootless bwrap preflight PASS")
+          PY
+      - name: Run live rootless bwrap escape-resistance tests (filesystem, /proc/1/environ, network, rootfs, /tmp size, RLIMIT_AS, RLIMIT_NPROC, disable-userns, pipeline)
+        env:
+          PYTHONPATH: src
+          CUPEL_RUN_BWRAP_TESTS: "1"
+        run: python -m unittest tests/test_bwrap_sandbox.py -v
       - name: Pull OCI Python runtime image for OS-level sandbox tests
         run: docker pull python:3.13-slim
       - name: Run live OCI container escape-resistance tests (filesystem, network, rootfs, memory, PIDs, pipeline)
@@ -189,7 +216,7 @@ jobs:
               assert r1.confirmed and r2.confirmed and r3.confirmed, (r1, r2, r3)
           print("Automated PR/push L2 dynamic subset PASS (C01 + C02 + C06)")
           PY
-      - name: Measure live Linux subprocess vs container overhead benchmark
+      - name: Measure live Linux subprocess vs bwrap vs container overhead benchmark
         env:
           PYTHONPATH: src
-        run: python -m cupel.cli bench-overhead --trials 2 --warmup 1 --workloads-ms 0,10 --modes subprocess,container --format text
+        run: python -m cupel.cli bench-overhead --trials 2 --warmup 1 --workloads-ms 0,10 --modes subprocess,bwrap,container --format text

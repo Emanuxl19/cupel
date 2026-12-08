@@ -531,11 +531,10 @@ class TestCliValidateSpecAndRunnerBridge(unittest.TestCase):
             self.assertEqual(rc_ep, 1)
             self.assertIn("spec_policy_violation", json.loads(buf_ep.getvalue())["rejection_reason"])
 
-            # Unsupported spec policies: non-Python language, npz_no_pickle IPC, bwrap/container, non-empty env_allowlist
+            # Unsupported spec policies: non-Python language, npz_no_pickle IPC, non-empty env_allowlist
             policy_cases = [
                 ("rust_lang", base_toml.replace('language = "python"', 'language = "rust"')),
                 ("npz_ipc", base_toml.replace('ipc = "json_or_npz_no_pickle"', 'ipc = "npz_no_pickle"')),
-                ("bwrap_mode", base_toml.replace('mode = "auto"', 'mode = "bwrap"')),
                 ("env_allow", base_toml.replace("env_allowlist = []", 'env_allowlist = ["OMP_NUM_THREADS"]')),
             ]
             for label, toml_text in policy_cases:

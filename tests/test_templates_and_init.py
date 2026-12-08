@@ -246,7 +246,15 @@ class TestTemplateRendering(unittest.TestCase):
         assert rep.spec is not None
         self.assertEqual(rep.spec.sandbox_mode, "container")
         self.assertEqual(box["seed.py"], auto["seed.py"])
-        for bad in ("subprocess", "bwrap", "", "Container"):
+        bwrap_box = render_template("cap-set", sandbox_mode="bwrap")
+        self.assertIn('mode = "bwrap"', bwrap_box["problem.toml"])
+        self.assertIn("--sandbox bwrap", bwrap_box["problem.toml"])
+        bwrap_rep = validate_spec_dict(tomllib.loads(bwrap_box["problem.toml"]))
+        self.assertTrue(bwrap_rep.valid, bwrap_rep.issues)
+        assert bwrap_rep.spec is not None
+        self.assertEqual(bwrap_rep.spec.sandbox_mode, "bwrap")
+        self.assertEqual(bwrap_box["seed.py"], auto["seed.py"])
+        for bad in ("subprocess", "docker", "", "Container", "Bwrap"):
             with self.assertRaises(ValueError):
                 render_template("cap-set", sandbox_mode=bad)
 

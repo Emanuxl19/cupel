@@ -36,6 +36,11 @@ _MIN_OUTPUT_BYTES = 16
 _MAX_OUTPUT_BYTES_CAP = 16 * 1024 * 1024
 _MAX_REPORTED_VIOLATIONS = 256
 _MAX_DIM_BITS = 1024
+_SANDBOX_TIER: dict[str, int] = {"subprocess": 0, "bwrap": 1, "container": 2}
+
+
+def _spec_effective_sandbox_mode(spec_mode: str) -> str:
+    return spec_mode if spec_mode in {"bwrap", "container"} else "subprocess"
 
 
 @dataclass(frozen=True)
@@ -173,12 +178,12 @@ def _check_spec_memory_policy(
                 f"spec_policy_violation: --memory-mb ({memory_mb}) exceeds "
                 f"spec sandbox.memory_mb ({spec.memory_mb})"
             )
-    if effective_mode == "container":
+    if effective_mode in {"container", "bwrap"}:
         eff_mem = memory_mb if memory_mb is not None else spec.memory_mb
         if not (32 <= eff_mem <= 65_536):
             kind = "unsupported_spec_policy" if memory_mb is None else "spec_policy_violation"
             return (
-                f"{kind}: container backend requires memory_mb in [32, 65536] "
+                f"{kind}: {effective_mode} backend requires memory_mb in [32, 65536] "
                 f"without silent clamping, got {eff_mem}"
             )
     return None
@@ -199,16 +204,20 @@ def check_runner_spec_policy(
         )
     if spec.ipc not in {"json", "json_or_npz_no_pickle"}:
         return f"unsupported_spec_policy: isolated runner requires JSON-compatible IPC, got {spec.ipc!r}"
-    if spec.sandbox_mode not in {"auto", "subprocess", "container"}:
+    if spec.sandbox_mode not in {"auto", "subprocess", "bwrap", "container"}:
         return (
             f"unsupported_spec_policy: isolated runner cannot satisfy "
             f"sandbox.mode={spec.sandbox_mode!r} without silent downgrade"
         )
+    spec_effective = _spec_effective_sandbox_mode(spec.sandbox_mode)
     if sandbox_mode is not None:
-        if sandbox_mode not in {"subprocess", "container"}:
+        if sandbox_mode not in _SANDBOX_TIER:
             return f"spec_policy_violation: unsupported sandbox_mode override {sandbox_mode!r}"
-        if spec.sandbox_mode == "container" and sandbox_mode == "subprocess":
-            return "spec_policy_violation: cannot downgrade spec sandbox.mode='container' to 'subprocess'"
+        if _SANDBOX_TIER[sandbox_mode] < _SANDBOX_TIER[spec_effective]:
+            return (
+                f"spec_policy_violation: cannot downgrade spec "
+                f"sandbox.mode={spec.sandbox_mode!r} to {sandbox_mode!r}"
+            )
     if spec.env_allowlist:
         return (
             "unsupported_spec_policy: isolated runner strips environment unconditionally "
@@ -229,7 +238,7 @@ def check_runner_spec_policy(
                 f"spec_policy_violation: --timeout ({float(timeout_seconds)}s) exceeds "
                 f"spec sandbox.timeout_seconds ({spec.timeout_seconds}s)"
             )
-    effective_mode = sandbox_mode or ("container" if spec.sandbox_mode == "container" else "subprocess")
+    effective_mode = sandbox_mode or spec_effective
     return _check_spec_memory_policy(spec, effective_mode, memory_mb)
 
 
@@ -396,9 +405,11 @@ def _validate_pipeline_config(
             None,
             "missing_host_scorer: spec requires host score recomputation (C06) without an L3 certifier",
         )
-    effective_mode = sandbox_mode or ("container" if spec.sandbox_mode == "container" else "subprocess")
+    effective_mode = sandbox_mode or _spec_effective_sandbox_mode(spec.sandbox_mode)
     effective_mem = (
-        (memory_mb if memory_mb is not None else spec.memory_mb) if effective_mode == "container" else 256
+        (memory_mb if memory_mb is not None else spec.memory_mb)
+        if effective_mode in {"container", "bwrap"}
+        else 256
     )
     try:
         validate_container_options(

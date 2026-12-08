@@ -1,12 +1,14 @@
-"""JSON-only isolated candidate runner supporting subprocess and OCI container backends.
+"""JSON-only isolated candidate runner supporting subprocess, bwrap, and OCI container backends.
 
 Eliminates C01 (in-process execution & host env leakage), C02 (pickle IPC RCE),
 C07 (NaN/±inf/bool/overflow score smuggling), output-size & stdout OOM bombs,
 symlink/TOCTOU/FIFO IPC tampering, deeply nested JSON RecursionError, and infinite
 hangs. Supports ``sandbox_mode="subprocess"`` (process isolation only — NOT a security
-sandbox for hostile host-attack code) and ``sandbox_mode="container"`` (OS-level OCI
-Docker/Podman containment with ``--network=none``, ``--read-only``, ``--cap-drop=ALL``,
-``--memory``, and ``--pids-limit``).
+sandbox for hostile host-attack code), ``sandbox_mode="bwrap"`` (Linux-only rootless
+Bubblewrap namespaces with allowlisted mounts, fresh ``/proc``, no network, read-only
+rootfs, and lowered ``RLIMIT_AS``/``RLIMIT_NPROC``/``RLIMIT_FSIZE``/``RLIMIT_CPU``),
+and ``sandbox_mode="container"`` (OS-level OCI Docker/Podman containment with
+``--network=none``, ``--read-only``, ``--cap-drop=ALL``, ``--memory``, and ``--pids-limit``).
 """
 
 from __future__ import annotations
@@ -27,32 +29,99 @@ from cupel.sandbox import (
     SandboxRunResult,
     SandboxUnavailableError,
     run_isolated_python,
+    run_isolated_python_bwrap,
     run_isolated_python_container,
     validate_container_options,
 )
 
 _MAX_STD_TAIL_CHARS = 4096
 _MAX_CANDIDATE_BYTES = 4 * 1024 * 1024
-_RUNNER_ALLOWED_MODES = frozenset({"subprocess", "container"})
+_MIN_RLIMIT_FSIZE_BYTES = 2 * 1024 * 1024
+_MAX_RLIMIT_INT = (1 << 62) - 1
+_RUNNER_ALLOWED_MODES = frozenset({"subprocess", "bwrap", "container"})
 _EXIT_REASON_MAP: dict[int, str] = {
     75: "output_too_large",
     76: "non_json_or_non_finite",
     77: "missing_entrypoint",
+    78: "sandbox_unavailable: session keyring isolation failed",
 }
 
-# Static child driver script: receives all paths via sys.argv (never string-interpolated).
+# Static child driver script: receives all paths and optional rlimits via sys.argv (never string-interpolated).
 _CHILD_DRIVER_SOURCE = """from __future__ import annotations
 import importlib.util
 import json
+import os
 import sys
 from pathlib import Path
+
+_KEYCTL_SYSCALL_NR = {
+    "x86_64": 250,
+    "aarch64": 219,
+    "arm64": 219,
+    "riscv64": 219,
+    "i386": 288,
+    "i686": 288,
+    "ppc64le": 271,
+    "ppc64": 271,
+    "s390x": 280,
+}
+
+def _isolate_session_keyring() -> None:
+    import ctypes
+
+    arch = os.uname().machine
+    nr = _KEYCTL_SYSCALL_NR.get(arch)
+    if nr is None:
+        sys.stderr.write(f"Keyring isolation unsupported on architecture {arch!r}\\n")
+        raise SystemExit(78)
+    libc = ctypes.CDLL(None, use_errno=True)
+    libc.syscall.restype = ctypes.c_long
+    rc = libc.syscall(
+        ctypes.c_long(nr),
+        ctypes.c_long(1),  # KEYCTL_JOIN_SESSION_KEYRING
+        ctypes.c_void_p(0),
+        ctypes.c_long(0),
+        ctypes.c_long(0),
+        ctypes.c_long(0),
+    )
+    if rc < 0:
+        err = ctypes.get_errno()
+        sys.stderr.write(f"Session keyring isolation failed (errno={err})\\n")
+        raise SystemExit(78)
+
+def _apply_rlimits(mem_mb: int, pids: int, cpu_sec: int, fsize_bytes: int) -> None:
+    import resource
+    import signal
+
+    def _kill_self(_signum: int, _frame: object) -> None:
+        os._exit(137)
+
+    for sig_name in ("SIGXCPU", "SIGXFSZ"):
+        sig_num = getattr(signal, sig_name, None)
+        if sig_num is not None:
+            signal.signal(sig_num, _kill_self)
+
+    limits = (
+        (resource.RLIMIT_AS, mem_mb * 1024 * 1024),
+        (resource.RLIMIT_NPROC, pids),
+        (resource.RLIMIT_CPU, cpu_sec),
+        (resource.RLIMIT_FSIZE, fsize_bytes),
+    )
+    for res_id, req in limits:
+        cur_soft, cur_hard = resource.getrlimit(res_id)
+        hard_val = req if cur_hard == resource.RLIM_INFINITY else min(req, cur_hard)
+        soft_val = hard_val if cur_soft == resource.RLIM_INFINITY else min(cur_soft, hard_val)
+        resource.setrlimit(res_id, (soft_val, hard_val))
 
 def main() -> int:
     cand_path = Path(sys.argv[1])
     entrypoint = sys.argv[2]
     args_path = sys.argv[3]
-    out_path = Path(sys.argv[4])
+    out_arg = sys.argv[4]
     max_bytes = int(sys.argv[5])
+    if len(sys.argv) >= 10 and sys.argv[6]:
+        _isolate_session_keyring()
+        _apply_rlimits(int(sys.argv[6]), int(sys.argv[7]), int(sys.argv[8]), int(sys.argv[9]))
 
     spec = importlib.util.spec_from_file_location("_cupel_candidate", str(cand_path))
     if spec is None or spec.loader is None:
@@ -83,7 +152,11 @@ def main() -> int:
         sys.stderr.write(f"Output size {len(encoded)} exceeds limit {max_bytes}\\n")
         return 75
 
-    out_path.write_bytes(encoded)
+    if out_arg.startswith("fd:"):
+        with os.fdopen(int(out_arg[3:]), "wb") as fh:
+            fh.write(encoded)
+    else:
+        Path(out_arg).write_bytes(encoded)
     return 0
 
 if __name__ == "__main__":
@@ -185,6 +258,8 @@ def _validate_runner_inputs(
     memory_mb: int,
     pids_limit: int,
     cpus: float,
+    container_runtime: str | None = None,
+    bwrap_runtime: str | None = None,
 ) -> tuple[Path, bytes]:
     raw_cand = Path(candidate_path)
     if not raw_cand.is_symlink() and not raw_cand.exists():
@@ -210,6 +285,10 @@ def _validate_runner_inputs(
         raise ValueError(
             f"Unsupported sandbox_mode {sandbox_mode!r}; allowed: {sorted(_RUNNER_ALLOWED_MODES)}"
         )
+    if container_runtime is not None and sandbox_mode != "container":
+        raise ValueError("container_runtime is only valid when sandbox_mode='container'")
+    if bwrap_runtime is not None and sandbox_mode != "bwrap":
+        raise ValueError("bwrap_runtime is only valid when sandbox_mode='bwrap'")
     validate_container_options(
         image=container_image,
         memory_mb=memory_mb,
@@ -229,6 +308,18 @@ def _prepare_container_dirs(in_dir: Path, out_dir: Path) -> None:
             os.chmod(item, 0o644)
 
 
+def _stage_input_dir(work_dir: Path, cand_bytes: bytes, serialized_args: bytes | None) -> tuple[Path, str]:
+    in_dir = work_dir / "in"
+    in_dir.mkdir(mode=0o700)
+    (in_dir / "_cupel_driver.py").write_text(_CHILD_DRIVER_SOURCE, encoding="utf-8")
+    (in_dir / "_cupel_candidate_src.py").write_bytes(cand_bytes)
+    args_mounted = ""
+    if serialized_args is not None:
+        (in_dir / "_cupel_args.json").write_bytes(serialized_args)
+        args_mounted = "/cupel_in/_cupel_args.json"
+    return in_dir, args_mounted
+
+
 def _execute_staged_candidate(
     work_dir: Path,
     cand_bytes: bytes,
@@ -244,18 +335,12 @@ def _execute_staged_candidate(
     pids_limit: int,
     cpus: float,
     container_runtime: str | None,
-) -> tuple[SandboxRunResult, Path]:
+    bwrap_runtime: str | None = None,
+) -> tuple[SandboxRunResult, Path | None]:
     if sandbox_mode == "container":
-        in_dir = work_dir / "in"
+        in_dir, args_container = _stage_input_dir(work_dir, cand_bytes, serialized_args)
         out_dir = work_dir / "out"
-        in_dir.mkdir()
-        out_dir.mkdir()
-        (in_dir / "_cupel_driver.py").write_text(_CHILD_DRIVER_SOURCE, encoding="utf-8")
-        (in_dir / "_cupel_candidate_src.py").write_bytes(cand_bytes)
-        args_container = ""
-        if serialized_args is not None:
-            (in_dir / "_cupel_args.json").write_bytes(serialized_args)
-            args_container = "/cupel_in/_cupel_args.json"
+        out_dir.mkdir(mode=0o700)
         _prepare_container_dirs(in_dir, out_dir)
         run_res = run_isolated_python_container(
             "_cupel_driver.py",
@@ -277,6 +362,32 @@ def _execute_staged_candidate(
         )
         return run_res, out_dir / "_cupel_ipc_result.json"
 
+    if sandbox_mode == "bwrap":
+        in_dir, args_bwrap = _stage_input_dir(work_dir, cand_bytes, serialized_args)
+        rlimit_cpu_sec = min(_MAX_RLIMIT_INT, max(1, math.ceil(timeout_seconds) + 2))
+        rlimit_fsize_bytes = min(_MAX_RLIMIT_INT, max(max_output_bytes * 2, _MIN_RLIMIT_FSIZE_BYTES))
+        run_res = run_isolated_python_bwrap(
+            "_cupel_driver.py",
+            in_dir=in_dir,
+            timeout_seconds=timeout_seconds,
+            script_args=(
+                "/cupel_in/_cupel_candidate_src.py",
+                entrypoint,
+                args_bwrap,
+                "",
+                str(max_output_bytes),
+                str(memory_mb),
+                str(pids_limit),
+                str(rlimit_cpu_sec),
+                str(rlimit_fsize_bytes),
+            ),
+            python_executable=python_executable,
+            ipc_arg_index=3,
+            max_ipc_bytes=max_output_bytes,
+            preferred_runtime=bwrap_runtime,
+        )
+        return run_res, None
+
     driver_path = work_dir / "_cupel_driver.py"
     staged_cand = work_dir / "_cupel_candidate_src.py"
     out_path = work_dir / "_cupel_ipc_result.json"
@@ -297,6 +408,20 @@ def _execute_staged_candidate(
     return run_res, out_path
 
 
+def _extract_ipc_payload(
+    run_res: SandboxRunResult,
+    out_path: Path | None,
+    max_output_bytes: int,
+) -> tuple[bytes | None, str | None]:
+    if out_path is None:
+        if run_res.ipc_overflow:
+            return None, "output_too_large"
+        if not run_res.ipc_output:
+            return None, "missing_output"
+        return run_res.ipc_output, None
+    return _read_ipc_file_bounded(out_path, max_output_bytes)
+
+
 def run_candidate_isolated(
     candidate_path: str | Path,
     *,
@@ -313,8 +438,9 @@ def run_candidate_isolated(
     pids_limit: int = 64,
     cpus: float = 1.0,
     container_runtime: str | None = None,
+    bwrap_runtime: str | None = None,
 ) -> IsolatedRunReport:
-    """Execute an untrusted candidate function via subprocess or OCI container backend."""
+    """Execute an untrusted candidate function via subprocess, bwrap, or OCI container backend."""
     cand, cand_bytes = _validate_runner_inputs(
         candidate_path,
         entrypoint,
@@ -327,6 +453,8 @@ def run_candidate_isolated(
         memory_mb=memory_mb,
         pids_limit=pids_limit,
         cpus=cpus,
+        container_runtime=container_runtime,
+        bwrap_runtime=bwrap_runtime,
     )
     serialized_args = (
         json.dumps(args_payload, allow_nan=False).encode("utf-8") if args_payload is not None else None
@@ -348,6 +476,7 @@ def run_candidate_isolated(
                 pids_limit=pids_limit,
                 cpus=cpus,
                 container_runtime=container_runtime,
+                bwrap_runtime=bwrap_runtime,
             )
         except SandboxUnavailableError as exc:
             return IsolatedRunReport(
@@ -385,7 +514,7 @@ def run_candidate_isolated(
         if run_res.returncode != 0:
             return _fail(_EXIT_REASON_MAP.get(run_res.returncode, "nonzero_exit"))
 
-        raw_bytes, ipc_err = _read_ipc_file_bounded(out_path, max_output_bytes)
+        raw_bytes, ipc_err = _extract_ipc_payload(run_res, out_path, max_output_bytes)
         if ipc_err is not None or raw_bytes is None:
             return _fail(ipc_err or "missing_output")
 

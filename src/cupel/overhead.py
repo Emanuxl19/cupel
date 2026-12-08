@@ -1,7 +1,7 @@
 """Reproducible wall-clock overhead benchmark comparing baseline vs CUPEL isolation modes.
 
 Measures ``delta_ms = T_cupel - T_baseline`` and ``overhead_ratio = delta_ms / T_baseline`` across
-configurable synthetic workload durations for ``subprocess`` and ``container`` modes
+configurable synthetic workload durations for ``subprocess``, ``bwrap``, and ``container`` modes
 using 100% Python 3.11+ stdlib. The ratio is ``None`` (for the baseline row and every mode)
 when the *unrounded* baseline median is below 1 ms: dividing by a near-zero, timer-noise
 baseline yields meaningless numbers, so only ``delta_ms`` is reported for those workloads.
@@ -27,7 +27,7 @@ _OVERHEAD_MAX_WARMUP = 10
 _OVERHEAD_MAX_WORKLOADS = 10
 _OVERHEAD_MAX_WORKLOAD_MS = 5000.0
 _OVERHEAD_MAX_TIMEOUT_SEC = 3600.0
-_OVERHEAD_ALLOWED_MODES = frozenset({"subprocess", "container"})
+_OVERHEAD_ALLOWED_MODES = frozenset({"subprocess", "bwrap", "container"})
 _OVERHEAD_MIN_RATIO_BASELINE_MS = 1.0
 
 _SYNTHETIC_CANDIDATE_SOURCE = (

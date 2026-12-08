@@ -291,9 +291,10 @@ class TestContainerSandboxUnit(unittest.TestCase):
         self.assertIsNone(check_runner_spec_policy(sub_spec, sandbox_mode="container"))
 
         bwrap_spec = _make_spec(sandbox_mode="bwrap")
-        bwrap_err = check_runner_spec_policy(bwrap_spec)
-        self.assertIsNotNone(bwrap_err)
-        self.assertIn("unsupported_spec_policy", bwrap_err or "")
+        self.assertIsNone(check_runner_spec_policy(bwrap_spec))
+        bwrap_down = check_runner_spec_policy(bwrap_spec, sandbox_mode="subprocess")
+        self.assertIsNotNone(bwrap_down)
+        self.assertIn("spec_policy_violation", bwrap_down or "")
 
         # make_openevolve_evaluator MUST eagerly reject bad container options at factory creation time
         with self.assertRaises(ValueError):
