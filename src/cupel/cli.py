@@ -4,17 +4,35 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import re
 import shlex
+import stat
 import sys
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
 from cupel import __version__
-from cupel._safe_io import SafeWriteError, write_new_files
+from cupel._safe_io import SafeReadError, SafeWriteError, write_new_files
 from cupel.certifier import audit_tao_path
 from cupel.corpus_runner import benchmark_manifest, scan_corpus
+from cupel.dir_audit import (
+    DEFAULT_AUDIT_MAX_DEPTH,
+    DEFAULT_AUDIT_MAX_ENTRIES,
+    DEFAULT_AUDIT_MAX_FILE_BYTES,
+    DEFAULT_AUDIT_MAX_FILES,
+    DEFAULT_AUDIT_MAX_TOTAL_BYTES,
+    DirectoryAuditResult,
+    audit_directory,
+    audit_file_safe,
+    is_link_or_junction_stat,
+    normalize_target_path_str,
+    should_fail_audit,
+    validate_audit_options,
+    validate_output_json_path,
+    write_json_bytes_atomic_safe,
+)
 from cupel.dynamic_audit import run_priority1_suite
 from cupel.metrics import ConfusionMetrics, evaluate_benchmark
 from cupel.models import AuditReport, Severity
@@ -23,7 +41,6 @@ from cupel.pipeline import check_runner_spec_policy, evaluate_candidate, reject_
 from cupel.redteam import BudgetLedger, OpenAICompatClient, run_redteam_loop
 from cupel.runner import reject_json_constant, run_candidate_isolated
 from cupel.spec_loader import load_and_validate_spec
-from cupel.static_audit import audit_file
 from cupel.templates import TEMPLATE_NAMES, describe_templates, render_template
 
 _SEVERITY_CHOICES = [s.value for s in Severity]
@@ -38,26 +55,72 @@ def _write_json_file(path: Path, payload: Any) -> None:
     path.write_text(_dump_json(payload), encoding="utf-8")
 
 
+def _sanitize_display_text(text: str) -> str:
+    """Escape ASCII control characters in untrusted paths/messages before terminal output."""
+    if not any(ord(ch) < 32 or ord(ch) == 127 for ch in text):
+        return text
+    return "".join(f"\\x{ord(ch):02x}" if (ord(ch) < 32 or ord(ch) == 127) else ch for ch in text)
+
+
+def _write_json_file_safe(path: Path, payload: Any) -> None:
+    write_json_bytes_atomic_safe(path, _dump_json(payload).encode("utf-8"))
+
+
 def _parse_args_json(raw: str | None) -> Any:
     return json.loads(raw, parse_constant=reject_json_constant) if raw is not None else None
 
 
 def _print_report_text(report: AuditReport) -> None:
-    header = f"CUPEL L1 Audit: {report.target}"
+    target = _sanitize_display_text(report.target)
+    header = f"CUPEL L1 Audit: {target}"
     if report.target_id:
-        header = f"[{report.target_id}] {header}"
+        header = f"[{_sanitize_display_text(report.target_id)}] {header}"
     print(header)
     if report.parse_error:
-        print(f"  ERROR: {report.parse_error}")
+        print(f"  ERROR: {_sanitize_display_text(report.parse_error)}")
         return
     if not report.findings:
         print("  OK: no L1 findings detected.")
         return
     for f in report.findings:
-        loc = f"L{f.line}" + (f" ({f.function})" if f.function else "")
-        print(f"  [{f.severity.value:<8}] {f.rule_id:<24} {loc}: {f.message}")
+        fn_label = f" ({_sanitize_display_text(f.function)})" if f.function else ""
+        loc = f"L{f.line}{fn_label}"
+        print(f"  [{f.severity.value:<8}] {f.rule_id:<24} {loc}: {_sanitize_display_text(f.message)}")
         if f.evidence:
-            print(f"             code: {f.evidence}")
+            print(f"             code: {_sanitize_display_text(f.evidence)}")
+
+
+def _print_dir_audit_text(res: DirectoryAuditResult) -> None:
+    print(
+        f"CUPEL L1 Directory Audit: {_sanitize_display_text(res.root)} "
+        f"(L1 v{res.l1_version}, min_severity={res.min_severity})"
+    )
+    print(
+        f"  Scanned    : {res.files_scanned} files "
+        f"(parsed_ok={res.files_parsed_ok}, flagged={res.files_with_findings}, parse_errors={res.parse_errors})"
+    )
+    print(
+        f"  Skipped    : symlinks={res.skipped_symlinks}, "
+        f"too_large={res.skipped_too_large}, errors={res.skipped_errors}"
+    )
+    sev_line = " ".join(f"{sev.value}={res.counts_by_severity.get(sev.value, 0)}" for sev in Severity)
+    print(f"  Severities : {sev_line}")
+    if res.files_by_rule:
+        top = ", ".join(f"{rid} ({cnt})" for rid, cnt in list(res.files_by_rule.items())[:8])
+        print(f"  Top Rules  : {top}")
+    print(f"  Elapsed    : {res.elapsed_ms:.2f} ms")
+    if res.truncated:
+        print(f"  TRUNCATED  : {_sanitize_display_text(res.truncated_reason or '')}")
+    for skip in res.skipped_files:
+        print(
+            f"  [SKIPPED {skip.code}] {_sanitize_display_text(skip.path)}: "
+            f"{_sanitize_display_text(skip.message)}"
+        )
+    if not res.reports and not res.skipped_files and not res.truncated:
+        print(f"  OK: no L1 findings detected at or above {res.min_severity}.")
+        return
+    for rep in res.reports:
+        _print_report_text(rep)
 
 
 def _print_gate_lines(metrics: ConfusionMetrics) -> None:
@@ -137,9 +200,66 @@ def _build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--version", action="version", version=f"%(prog)s {__version__}")
     sub = parser.add_subparsers(dest="command", required=True)
 
-    p_audit = sub.add_parser("audit", help="Run L1 static audit on a Python evaluator or notebook.")
-    p_audit.add_argument("path", type=Path, help="Path to evaluator (.py or .ipynb)")
+    p_audit = sub.add_parser(
+        "audit",
+        help="Run L1 static audit on a Python evaluator, notebook, or directory tree.",
+    )
+    p_audit.add_argument("path", type=str, help="Path to evaluator (.py or .ipynb) or directory")
     p_audit.add_argument("--format", choices=["text", "json"], default="text")
+    p_audit.add_argument(
+        "--min-severity",
+        choices=_SEVERITY_CHOICES,
+        default="INFO",
+        help="Minimum finding severity to report (default: INFO)",
+    )
+    p_audit.add_argument(
+        "--fail-on",
+        choices=_SEVERITY_CHOICES,
+        default=None,
+        help="Exit with code 1 if findings at/above this severity (or scan/parse errors) occur",
+    )
+    p_audit.add_argument(
+        "--exclude",
+        action="append",
+        default=[],
+        help="Glob pattern to exclude in directory mode (repeatable, e.g. 'tests', 'examples/legacy/**')",
+    )
+    p_audit.add_argument(
+        "--no-default-excludes",
+        action="store_true",
+        help="Do not automatically skip .git, __pycache__, .venv, node_modules, build, dist, etc.",
+    )
+    p_audit.add_argument(
+        "--max-files",
+        type=int,
+        default=DEFAULT_AUDIT_MAX_FILES,
+        help=f"Maximum candidate files to audit in directory mode (default: {DEFAULT_AUDIT_MAX_FILES})",
+    )
+    p_audit.add_argument(
+        "--max-file-bytes",
+        type=int,
+        default=DEFAULT_AUDIT_MAX_FILE_BYTES,
+        help=f"Maximum size per audited file in bytes (default: {DEFAULT_AUDIT_MAX_FILE_BYTES})",
+    )
+    p_audit.add_argument(
+        "--max-depth",
+        type=int,
+        default=DEFAULT_AUDIT_MAX_DEPTH,
+        help=f"Maximum directory recursion depth (default: {DEFAULT_AUDIT_MAX_DEPTH})",
+    )
+    p_audit.add_argument(
+        "--max-entries",
+        type=int,
+        default=DEFAULT_AUDIT_MAX_ENTRIES,
+        help=f"Maximum directory entries examined in directory mode (default: {DEFAULT_AUDIT_MAX_ENTRIES})",
+    )
+    p_audit.add_argument(
+        "--max-total-bytes",
+        type=int,
+        default=DEFAULT_AUDIT_MAX_TOTAL_BYTES,
+        help=f"Maximum cumulative bytes read in directory mode (default: {DEFAULT_AUDIT_MAX_TOTAL_BYTES})",
+    )
+    p_audit.add_argument("--out-json", type=str, default=None, help="Optional path to write JSON report")
 
     p_scan = sub.add_parser("scan-corpus", help="Fetch and audit a corpus manifest via `gh api`.")
     p_scan.add_argument("manifest", type=Path, help="Path to corpus manifest JSON")
@@ -437,12 +557,64 @@ def _cmd_init(args: argparse.Namespace) -> int:
 
 
 def _cmd_audit(args: argparse.Namespace) -> int:
-    rep = audit_file(args.path)
-    if args.format == "json":
-        print(_dump_json(rep.to_dict()))
+    min_sev = Severity(args.min_severity)
+    fail_on = Severity(args.fail_on) if args.fail_on is not None else None
+    try:
+        validate_audit_options(
+            min_severity=min_sev,
+            fail_on=fail_on,
+            excludes=args.exclude,
+            max_files=args.max_files,
+            max_file_bytes=args.max_file_bytes,
+            max_depth=args.max_depth,
+            max_entries=args.max_entries,
+            max_total_bytes=args.max_total_bytes,
+        )
+        out_json_path: Path | None = None
+        if args.out_json is not None:
+            out_json_path = validate_output_json_path(args.out_json)
+        norm_target = normalize_target_path_str(args.path)
+        st = os.lstat(norm_target)
+        if is_link_or_junction_stat(st):
+            raise SafeReadError("symlink", f"Refusing to audit symlink or junction: {norm_target}")
+        result: AuditReport | DirectoryAuditResult
+        if stat.S_ISDIR(st.st_mode):
+            result = audit_directory(
+                norm_target,
+                min_severity=min_sev,
+                excludes=args.exclude,
+                use_default_excludes=not args.no_default_excludes,
+                max_files=args.max_files,
+                max_file_bytes=args.max_file_bytes,
+                max_depth=args.max_depth,
+                max_entries=args.max_entries,
+                max_total_bytes=args.max_total_bytes,
+            )
+        else:
+            result = audit_file_safe(
+                norm_target,
+                min_severity=min_sev,
+                max_file_bytes=args.max_file_bytes,
+            )
+        payload: dict[str, Any] | None = None
+        if args.format == "json" or out_json_path is not None:
+            payload = result.to_dict()
+        if out_json_path is not None and payload is not None:
+            _write_json_file_safe(out_json_path, payload)
+    except (ValueError, OSError) as exc:
+        if args.format == "json":
+            print(_dump_json({"error": str(exc)}))
+        else:
+            print(f"CUPEL audit error: {_sanitize_display_text(str(exc))}")
+        return 1
+
+    if args.format == "json" and payload is not None:
+        print(_dump_json(payload))
+    elif isinstance(result, DirectoryAuditResult):
+        _print_dir_audit_text(result)
     else:
-        _print_report_text(rep)
-    return 0
+        _print_report_text(result)
+    return 1 if should_fail_audit(result, fail_on=fail_on) else 0
 
 
 def _cmd_scan_corpus(args: argparse.Namespace) -> int:

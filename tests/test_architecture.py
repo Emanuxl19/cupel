@@ -324,6 +324,20 @@ class TestCupelArchitecture(unittest.TestCase):
         self.assertEqual(external & FORBIDDEN_STATIC_IMPORTS, set())
         self.assertEqual(_find_direct_calls(path) & FORBIDDEN_EXEC_CALLS, set())
 
+    def test_dir_audit_trust_boundary(self) -> None:
+        path = SRC_ROOT / "dir_audit.py"
+        self.assertTrue(path.exists(), "cupel.dir_audit must exist in src/cupel/")
+        external, internal = _parse_imports(path)
+        stdlib = set(sys.stdlib_module_names) | {"__future__"}
+        self.assertEqual(external - stdlib, set(), f"cupel.dir_audit imports non-stdlib: {external - stdlib}")
+        top_internal = _top_internal_deps(internal)
+        self.assertTrue(
+            top_internal <= {"models", "static_audit", "_safe_io", "_primitives"},
+            f"cupel.dir_audit has disallowed internal deps: {top_internal}",
+        )
+        self.assertEqual(external & FORBIDDEN_STATIC_IMPORTS, set())
+        self.assertEqual(_find_direct_calls(path) & FORBIDDEN_EXEC_CALLS, set())
+
     def test_certifier_trust_boundary_if_present(self) -> None:
         cert_path = SRC_ROOT / "certifier.py"
         self.assertTrue(cert_path.exists(), "cupel.certifier must exist in src/cupel/")
