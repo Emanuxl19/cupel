@@ -25,6 +25,7 @@ from cupel.dir_audit import (
     _atomic_publish_posix,
     _open_or_create_parent_fd_posix,
     _read_bounded_checked,
+    _resolve_selected_identity,
     _supports_dir_fd,
     audit_directory,
     audit_file_safe,
@@ -458,10 +459,15 @@ class TestAuditDirectory(unittest.TestCase):
             (grow_root / "a.py").write_text("x = 1\n" * 4, encoding="utf-8")  # 24 bytes
             (grow_root / "b.py").write_text("y = 2\n" * 4, encoding="utf-8")  # 24 bytes
             real_read = os.read
+
+            def _grow_fstat(fd: int) -> object:
+                st = real_fstat(fd)
+                if stat.S_ISREG(st.st_mode):
+                    return _fake_stat(stat.S_IFREG | 0o644, ino=0, dev=0)
+                return st
+
             with (
-                patch(
-                    "cupel.dir_audit.os.fstat", return_value=_fake_stat(stat.S_IFREG | 0o644, ino=0, dev=0)
-                ),
+                patch("cupel.dir_audit.os.fstat", side_effect=_grow_fstat),
                 patch("cupel.dir_audit._resolve_selected_identity", return_value=(False, False, True, None)),
                 patch(
                     "cupel.dir_audit.os.read",
@@ -638,8 +644,16 @@ class TestAuditDirectory(unittest.TestCase):
                         alias_fds.add(fd)
                     return fd
 
+                def _alias_resolve(
+                    entry: os.DirEntry[str], full_path: str
+                ) -> tuple[bool, bool, bool, tuple[int, int] | None]:
+                    if entry.name in ("alias_a", "alias_b"):
+                        return False, True, False, (9, 7777)
+                    return _resolve_selected_identity(entry, full_path)
+
                 with (
                     patch("cupel.dir_audit.os.open", side_effect=_track_open),
+                    patch("cupel.dir_audit._resolve_selected_identity", side_effect=_alias_resolve),
                     patch(
                         "cupel.dir_audit.os.fstat",
                         side_effect=lambda fd: shared_st if fd in alias_fds else real_fstat(fd),
@@ -657,7 +671,24 @@ class TestAuditDirectory(unittest.TestCase):
                 ):
                     res_cyc = audit_directory(root)
             else:
-                with patch("cupel.dir_audit.os.fstat", return_value=real_root_id):
+
+                def _cycle_resolve(
+                    entry: os.DirEntry[str], full_path: str
+                ) -> tuple[bool, bool, bool, tuple[int, int] | None]:
+                    if entry.name == "alias_a":
+                        return False, True, False, (9, 8888)
+                    return _resolve_selected_identity(entry, full_path)
+
+                def _cycle_fstat(fd: int) -> object:
+                    st = real_fstat(fd)
+                    if stat.S_ISDIR(st.st_mode):
+                        return real_root_id
+                    return st
+
+                with (
+                    patch("cupel.dir_audit._resolve_selected_identity", side_effect=_cycle_resolve),
+                    patch("cupel.dir_audit.os.fstat", side_effect=_cycle_fstat),
+                ):
                     res_cyc = audit_directory(root)
             self.assertTrue(res_cyc.truncated)
             self.assertIn("cycle", (res_cyc.truncated_reason or "").lower())
