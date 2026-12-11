@@ -141,6 +141,8 @@ def _print_gate_lines(metrics: ConfusionMetrics) -> None:
         )
         for failure in failures:
             print(f"    ! {failure}")
+    elif go3 is None:
+        print("  Exit Gate        : FAIL (GO #3 does not apply and the suite declares no regression_floor)")
     if metrics.evidence_note:
         print(f"  Evidence Note    : {metrics.evidence_note}")
 

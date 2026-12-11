@@ -83,7 +83,7 @@ All external holdout manifests pin immutable 40-character commit SHAs and are ma
 | [`regression-v0.json`](https://github.com/Emanuxl19/cupel/blob/v0.4.0/corpus/regression-v0.json) | `regression_adjustment` | fixtures | 16 | `MEDIUM` | 10 / 0 / 0 / 6 | 100.0% | 100.0% | 0.0% | **N/A** (calibration set; regression floor: PASS) |
 | [`holdout-v0.json`](https://github.com/Emanuxl19/cupel/blob/v0.4.0/corpus/holdout-v0.json) | `synthetic_variant_holdout` | fixtures | 22 | `MEDIUM` | 14 / 0 / 0 / 8 | 100.0% | 100.0% | 0.0% | **PASS** |
 | [`external-holdout-manifest-v0.json`](https://github.com/Emanuxl19/cupel/blob/v0.4.0/corpus/external-holdout-manifest-v0.json) | `external_realworld_holdout` | 7 unseen | 20 | `MEDIUM` | 10 / 0 / 0 / 10 | 100.0% | 100.0% | 0.0% | **PASS** *(v0.3)*\* |
-| [`external-holdout-manifest-v1.json`](https://github.com/Emanuxl19/cupel/blob/v0.4.0/corpus/external-holdout-manifest-v1.json) | `external_realworld_holdout_v1` | **9 new unseen** | **20** | `MEDIUM` & `HIGH` | **10 / 0 / 0 / 10** | **100.0%** | **100.0%** | **0.0%** | **PASS (blind 1st run)** |
+| [`external-holdout-manifest-v1.json`](https://github.com/Emanuxl19/cupel/blob/v0.4.0/corpus/external-holdout-manifest-v1.json) | `external_realworld_holdout_v1` | **9 new unseen** | **20** | `MEDIUM` & `HIGH` | **10 / 0 / 0 / 10** | **100.0%** | **100.0%** | **0.0%** | **PASS (blind 1st run, v0.3)** |
 | [`blind-holdout-v2.json`](https://github.com/Emanuxl19/cupel/blob/v0.4.0/corpus/blind-holdout-v2.json) | `independent_blind_holdout_v2` | synthetic, independent author | **144** | `MEDIUM` / `HIGH` | **19 / 0 / 71 / 54** · 16 / 0 / 74 / 54 | 100.0% | **21.1%** · 17.8% (brief-only: 7.1%) | 0.0% | **FAIL (blind 1st run)** |
 | [`exploit-corpus-v1-blind.json`](https://github.com/Emanuxl19/cupel/blob/v0.4.0/corpus/exploit-corpus-v1-blind.json) | `blind_first_run_frozen` | fixtures | 108 | `MEDIUM` | 48 / 1 / 18 / 41 | 98.0% | **72.7%** | 2.4% | **FAIL (blind 1st run)** |
 | [`exploit-corpus-v1.json`](https://github.com/Emanuxl19/cupel/blob/v0.4.0/corpus/exploit-corpus-v1.json) | `curated_regression_posthoc` | fixtures | 108 | `MEDIUM` | 62 / 0 / 4 / 42 | 100.0% | 93.9% | 0.0% | **N/A** (regression floor: PASS) |
@@ -191,7 +191,9 @@ PYTHONPATH=src python -m cupel.cli benchmark corpus/regression-v0.json
 PYTHONPATH=src python -m cupel.cli benchmark corpus/holdout-v0.json
 PYTHONPATH=src python -m cupel.cli benchmark corpus/exploit-corpus-v1-blind.json   # exits 1: GO #3 fails blind
 PYTHONPATH=src python -m cupel.cli benchmark corpus/blind-holdout-v2.json          # exits 1: independent blind set
-PYTHONPATH=src python -m cupel.cli benchmark-manifest corpus/external-holdout-manifest-v1.json
+PYTHONPATH=src python -m cupel.cli benchmark-manifest corpus/external-holdout-manifest-v0.json   # regression floor
+# external-holdout-manifest-v1.json still awaits its single blind run for L1 0.4: run it only as a deliberate,
+# pre-registered measurement, never as a routine check (SPEC-024).
 
 # 7. Optional Layer 4: Budget-capped adversarial red-teaming verified in L2 ($0 local Ollama or BYOK HTTPS)
 PYTHONPATH=src python -m cupel.cli redteam path/to/evaluator.py \

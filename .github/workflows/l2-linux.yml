@@ -37,13 +37,6 @@ jobs:
           PYTHONPATH: src
         run: |
           python -m cupel.cli certify .cupel_cache --out-json reports/l3_tao_linux.json
-      - name: Run external real-world holdout manifests (v0 & v1)
-        env:
-          PYTHONPATH: src
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          python -m cupel.cli benchmark-manifest corpus/external-holdout-manifest-v0.json --cache-dir .cupel_cache/ext_v0 --out-json reports/ext_holdout_v0_linux.json
-          python -m cupel.cli benchmark-manifest corpus/external-holdout-manifest-v1.json --cache-dir .cupel_cache/ext_v1 --out-json reports/ext_holdout_v1_linux.json
       - name: Enforce non-silent Linux L1/L2/L3 verification thresholds
         run: |
           python - <<'PY'
@@ -69,6 +62,17 @@ jobs:
               f"L3={l3['summary']['invalidated']} invalidated / {l3['summary']['certified_repairs']} repaired"
           )
           PY
+      # Runs after the thresholds so a holdout failure cannot skip them, and also when they fail so neither verdict
+      # hides the other (SPEC-024). Only external v0, a regression check for the current L1 (its regression_floor
+      # sets the exit status). External v1 still awaits its blind run for the current L1: automation must never run
+      # it; it is measured once, by a deliberate pre-registered run.
+      - name: Run external real-world holdout v0 regression check
+        if: success() || failure()
+        env:
+          PYTHONPATH: src
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          python -m cupel.cli benchmark-manifest corpus/external-holdout-manifest-v0.json --cache-dir .cupel_cache/ext_v0 --out-json reports/ext_holdout_v0_linux.json
       - name: Upload Linux L2/L3 verification reports
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
@@ -79,5 +83,4 @@ jobs:
             reports/l2_p1_linux.json
             reports/l3_tao_linux.json
             reports/ext_holdout_v0_linux.json
-            reports/ext_holdout_v1_linux.json
           retention-days: 30

@@ -3,6 +3,8 @@
   "suite_name": "cupel-external-realworld-holdout-v0",
   "split": "external_realworld_holdout",
   "blind_for_l1_versions": ["0.2"],
+  "evidence_note": "Blind evidence for L1 0.2 only; L1 0.3 and 0.4 were developed with this set in view, so it is a regression check for them, not GO #3 evidence. The regression_floor is a post-hoc v0.4 policy added on 2026-12-11 (SPEC-024); the original v0.2 blind run keeps its original GO #3 policy. The floor records the documented v0.4 result at MEDIUM (TP=10 FP=1 FN=0 TN=9). The allowance max_fp=1 exists because of XH-S04 (KernelBench timing.py), flagged C12 and counted as a false positive (README). The floor counts false positives and does not pin which case raises one, so XH-S04 being replaced by another SAFE alarm would still pass. Cases and labels are unchanged since pre-registration.",
+  "regression_floor": {"min_tp": 10, "max_fp": 1, "min_taxonomy_hits": {"C01": 10}},
   "created_at": "2026-12-02",
   "description": "Pre-registered external real-world holdout of 20 public Python evaluator/benchmark files (10 VULN, 10 SAFE) across 7 completely unseen third-party repositories (zero overlap with corpus/manifest-v0.json), pinned to immutable 40-char commit SHAs and labeled by manual source inspection before running CUPEL static_audit.py.",
   "methodology": {
