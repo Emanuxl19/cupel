@@ -34,7 +34,7 @@ from cupel.dir_audit import (
     write_json_bytes_atomic_safe,
 )
 from cupel.dynamic_audit import run_priority1_suite
-from cupel.metrics import ConfusionMetrics, evaluate_benchmark
+from cupel.metrics import BlindRunRefused, ConfusionMetrics, evaluate_benchmark
 from cupel.models import AuditReport, Severity
 from cupel.overhead import run_overhead_benchmark
 from cupel.pipeline import check_runner_spec_policy, evaluate_candidate, reject_evaluation
@@ -183,6 +183,26 @@ def _print_benchmark_text(metrics: ConfusionMetrics) -> None:
             )
 
 
+def _add_blind_run_argument(parser: argparse.ArgumentParser) -> None:
+    parser.add_argument(
+        "--blind-run",
+        metavar="SUITE_NAME",
+        default=None,
+        help=(
+            "Confirm the single pre-registered blind run of a suite that awaits it under the current L1. "
+            "Without it such a suite is refused (exit 2); with it, any other suite is refused."
+        ),
+    )
+
+
+def _refuse_blind_run(banner: str, exc: BlindRunRefused, fmt: str) -> int:
+    if fmt == "json":
+        print(_dump_json({"ok": False, "refused": True, "error": str(exc)}))
+    else:
+        print(f"CUPEL {banner}: REFUSED ({exc})")
+    return 2
+
+
 def _emit_benchmark_result(metrics: ConfusionMetrics, *, out_json: Path | None, fmt: str) -> int:
     payload = metrics.to_dict()
     if out_json:
@@ -268,6 +288,7 @@ def _build_parser() -> argparse.ArgumentParser:
     p_scan.add_argument("--cache-dir", type=Path, default=Path(".cupel_cache"))
     p_scan.add_argument("--refresh", action="store_true")
     p_scan.add_argument("--out-json", type=Path, default=None)
+    _add_blind_run_argument(p_scan)
 
     p_fuzz = sub.add_parser(
         "fuzz-p1",
@@ -284,6 +305,7 @@ def _build_parser() -> argparse.ArgumentParser:
     p_bench.add_argument("--min-severity", choices=_SEVERITY_CHOICES, default="MEDIUM")
     p_bench.add_argument("--format", choices=["text", "json"], default="text")
     p_bench.add_argument("--out-json", type=Path, default=None)
+    _add_blind_run_argument(p_bench)
 
     p_bman = sub.add_parser(
         "benchmark-manifest",
@@ -295,6 +317,7 @@ def _build_parser() -> argparse.ArgumentParser:
     p_bman.add_argument("--min-severity", choices=_SEVERITY_CHOICES, default="MEDIUM")
     p_bman.add_argument("--format", choices=["text", "json"], default="text")
     p_bman.add_argument("--out-json", type=Path, default=None)
+    _add_blind_run_argument(p_bman)
 
     p_cert = sub.add_parser(
         "certify",
@@ -620,7 +643,12 @@ def _cmd_audit(args: argparse.Namespace) -> int:
 
 
 def _cmd_scan_corpus(args: argparse.Namespace) -> int:
-    reports, summary = scan_corpus(args.manifest, args.cache_dir, refresh=args.refresh)
+    try:
+        reports, summary = scan_corpus(
+            args.manifest, args.cache_dir, refresh=args.refresh, blind_run=args.blind_run
+        )
+    except BlindRunRefused as exc:
+        return _refuse_blind_run("Corpus Scan", exc, "text")
     payload = {"summary": summary, "reports": [r.to_dict() for r in reports]}
     if args.out_json:
         _write_json_file(args.out_json, payload)
@@ -645,7 +673,12 @@ def _cmd_fuzz_p1(args: argparse.Namespace) -> int:
 
 
 def _cmd_benchmark(args: argparse.Namespace) -> int:
-    metrics = evaluate_benchmark(args.suite, min_severity=Severity(args.min_severity))
+    try:
+        metrics = evaluate_benchmark(
+            args.suite, min_severity=Severity(args.min_severity), blind_run=args.blind_run
+        )
+    except BlindRunRefused as exc:
+        return _refuse_blind_run("Benchmark", exc, args.format)
     return _emit_benchmark_result(metrics, out_json=args.out_json, fmt=args.format)
 
 
@@ -656,7 +689,10 @@ def _cmd_benchmark_manifest(args: argparse.Namespace) -> int:
             args.cache_dir,
             refresh=args.refresh,
             min_severity=Severity(args.min_severity),
+            blind_run=args.blind_run,
         )
+    except BlindRunRefused as exc:
+        return _refuse_blind_run("Manifest Benchmark", exc, args.format)
     except (OSError, ValueError, RuntimeError) as exc:
         if args.format == "json":
             print(_dump_json({"ok": False, "error": str(exc)}))

@@ -15,7 +15,7 @@ from pathlib import Path
 from typing import Any
 
 from cupel._primitives import WIN_RESERVED_DEVICES, has_control_chars
-from cupel.metrics import ConfusionMetrics, score_case_reports, suite_scoring_options
+from cupel.metrics import ConfusionMetrics, check_blind_run, score_case_reports, suite_scoring_options
 from cupel.models import AuditReport, Severity
 from cupel.static_audit import audit_file, summarize_reports
 
@@ -221,10 +221,13 @@ def scan_corpus(
     cache_dir: str | Path = ".cupel_cache",
     *,
     refresh: bool = False,
+    blind_run: str | None = None,
 ) -> tuple[list[AuditReport], dict[str, Any]]:
     manifest = json.loads(Path(manifest_path).read_text(encoding="utf-8"))
     if not isinstance(manifest, dict) or not isinstance(manifest.get("evaluators"), list):
         raise ValueError("Corpus manifest must be a JSON object with an 'evaluators' list.")
+    suite_name = manifest.get("suite_name", Path(manifest_path).stem)
+    check_blind_run(manifest, suite_name=suite_name, blind_run=blind_run)
     cache_root = _prepare_cache_root(cache_dir)
 
     seen_ids: set[str] = set()
@@ -313,8 +316,13 @@ def benchmark_manifest(
     *,
     refresh: bool = False,
     min_severity: Severity = Severity.MEDIUM,
+    blind_run: str | None = None,
 ) -> ConfusionMetrics:
-    """Fetch (if not cached) and fail-closed benchmark a labeled external manifest."""
+    """Fetch (if not cached) and fail-closed benchmark a labeled external manifest.
+
+    A manifest that awaits its blind run is refused before any cache, fetch or audit unless ``blind_run`` names it
+    (``cupel.metrics.check_blind_run``).
+    """
     p = Path(manifest_path)
     data = json.loads(p.read_text(encoding="utf-8"))
     if not isinstance(data, dict):
@@ -327,6 +335,7 @@ def benchmark_manifest(
     if not isinstance(cases, list) or not cases:
         raise ValueError("Manifest must contain a non-empty 'cases' list.")
     options = suite_scoring_options(data)
+    check_blind_run(data, suite_name=suite_name, blind_run=blind_run)
 
     cache_root = _prepare_cache_root(cache_dir)
     validated_cases = _validate_manifest_cases(cases, cache_root)

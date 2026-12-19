@@ -192,8 +192,21 @@ PYTHONPATH=src python -m cupel.cli benchmark corpus/holdout-v0.json
 PYTHONPATH=src python -m cupel.cli benchmark corpus/exploit-corpus-v1-blind.json   # exits 1: GO #3 fails blind
 PYTHONPATH=src python -m cupel.cli benchmark corpus/blind-holdout-v2.json          # exits 1: independent blind set
 PYTHONPATH=src python -m cupel.cli benchmark-manifest corpus/external-holdout-manifest-v0.json   # regression floor
-# external-holdout-manifest-v1.json still awaits its single blind run for L1 0.4: run it only as a deliberate,
-# pre-registered measurement, never as a routine check (SPEC-024).
+# external-holdout-manifest-v1.json still awaits its single blind run for L1 0.4. benchmark, benchmark-manifest
+# and scan-corpus refuse a suite that awaits its blind run (exit 2, before any fetch or audit). Running it
+# needs a person: pass the suite's name, then type it again at the prompt, which reads the terminal itself
+# (/dev/tty, or the Windows console), so stdin must be that terminal: a pipe or file is refused (on Windows use
+# PowerShell or cmd; Git Bash's mintty is not a console). This shows that the name was typed at a terminal, not
+# who typed it. With CI or CUPEL_AUTOMATION set to any non-blank value ("0" and "false" included), every
+# --blind-run is refused before the prompt:
+#   PYTHONPATH=src python -m cupel.cli benchmark-manifest corpus/<suite>.json --blind-run <suite_name>
+# --blind-run on a suite that does not await its run is refused too. The flag is a confirmation, not a lock:
+# CUPEL checks neither the pre-registration nor that this is the only run, and it accepts the same
+# confirmation again until the run is recorded. Once accepted (the notice on stderr comes before any fetch),
+# the suite counts as measured even if the run fails or is interrupted. Then record recorded_first_run and
+# static_auditor in the suite and add it to recorded_in in corpus/l1-versions.json. Unit tests run only
+# through scripts/guarded_tests.py, which checks tests/suite_policy.py before any test module is imported and
+# runs them with no stdin, so no test can reach the prompt.
 
 # 7. Optional Layer 4: Budget-capped adversarial red-teaming verified in L2 ($0 local Ollama or BYOK HTTPS)
 PYTHONPATH=src python -m cupel.cli redteam path/to/evaluator.py \

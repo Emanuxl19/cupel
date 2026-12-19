@@ -36,7 +36,7 @@ jobs:
           PYTHONPATH: src
         run: |
           coverage erase
-          coverage run --branch --source=src/cupel -m unittest discover -s tests -v
+          python scripts/guarded_tests.py -- -m coverage run --branch --source=src/cupel -m unittest discover -s tests -v
           coverage report -m
           coverage json -o coverage.json
           python - <<'PY'
@@ -70,7 +70,7 @@ jobs:
       - name: Run stdlib-only unit & architectural fitness tests
         env:
           PYTHONPATH: src
-        run: python -m unittest discover -s tests -v
+        run: python scripts/guarded_tests.py -- -m unittest discover -s tests -v
       - name: Run formal regression, synthetic holdout benchmarks & L3/pipeline smoke tests
         env:
           PYTHONPATH: src
@@ -157,14 +157,14 @@ jobs:
         env:
           PYTHONPATH: src
           CUPEL_RUN_BWRAP_TESTS: "1"
-        run: python -m unittest tests/test_bwrap_sandbox.py -v
+        run: python scripts/guarded_tests.py -- -m unittest tests/test_bwrap_sandbox.py -v
       - name: Pull OCI Python runtime image for OS-level sandbox tests
         run: docker pull python:3.13-slim
       - name: Run live OCI container escape-resistance tests (filesystem, network, rootfs, memory, PIDs, pipeline)
         env:
           PYTHONPATH: src
           CUPEL_RUN_CONTAINER_TESTS: "1"
-        run: python -m unittest tests/test_container_sandbox.py -v
+        run: python scripts/guarded_tests.py -- -m unittest tests/test_container_sandbox.py -v
       - name: Run fast automated L2 dynamic probe subset (C01 canary, C02 pickle RCE, C06 self-score)
         env:
           PYTHONPATH: src

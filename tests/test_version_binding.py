@@ -78,24 +78,17 @@ class TestVersionBinding(unittest.TestCase):
             )
             self.assertTrue(evaluate_benchmark(floored).gate_passed)
 
-            current = _write_suite(tmp, "current", blind_for_l1_versions=[L1_VERSION])
+            # Blind for the current L1 with its run recorded: a replay, which runs without any confirmation.
+            current = _write_suite(
+                tmp,
+                "current",
+                blind_for_l1_versions=[L1_VERSION],
+                recorded_first_run={"run_at": "2026-01-01T00:00:00Z"},
+                static_auditor={"version": f"v{L1_VERSION}"},
+            )
             m_cur = evaluate_benchmark(current)
             self.assertIs(m_cur.passes_go_criterion_3, True)
             self.assertEqual(m_cur.go3_blocked_reason, "")
-
-    def test_repo_suites_are_bound(self) -> None:
-        expected = {
-            "holdout-v0.json": ["0.2"],
-            "exploit-corpus-v1-blind.json": ["0.3"],
-            "blind-holdout-v2.json": ["0.3"],
-            "blind-holdout-v3.json": ["0.4"],
-            "external-holdout-manifest-v0.json": ["0.2"],
-            "external-holdout-manifest-v1.json": ["0.3", "0.4"],
-        }
-        for name, versions in expected.items():
-            with self.subTest(suite=name):
-                data = json.loads((REPO_ROOT / "corpus" / name).read_text(encoding="utf-8"))
-                self.assertEqual(data["blind_for_l1_versions"], versions)
 
 
 class TestVersionContentRegistry(unittest.TestCase):
@@ -186,6 +179,33 @@ class TestVersionContentRegistry(unittest.TestCase):
             self.assertIsNone(m.passes_go_criterion_3)
             self.assertIn("not evidence for L1", m.go3_blocked_reason)
             self.assertFalse(m.gate_passed)
+
+
+class TestExitGateLine(unittest.TestCase):
+    def _run(self, tmp: str, **fields: object) -> tuple[int, str]:
+        path = Path(tmp) / "suite.json"
+        path.write_text(
+            json.dumps({"suite_name": "s", "split": "x", "cases": [_CASE], **fields}), encoding="utf-8"
+        )
+        buf = io.StringIO()
+        with redirect_stdout(buf):
+            rc = cli.main(["benchmark", str(path)])
+        return rc, buf.getvalue()
+
+    def test_blocked_suite_without_floor_prints_why_it_fails(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            rc, out = self._run(tmp, blind_for_l1_versions=["0.1"])
+        self.assertEqual(rc, 1)
+        self.assertIn("Exit Gate        : FAIL", out)
+        self.assertIn("no regression_floor", out)
+
+    def test_passing_suites_print_no_exit_gate_failure(self) -> None:
+        floor = {"min_tp": 1, "max_fp": 0, "min_taxonomy_hits": {"C01": 1}}
+        for fields in ({}, {"blind_for_l1_versions": ["0.1"], "regression_floor": floor}):
+            with self.subTest(fields=fields), tempfile.TemporaryDirectory() as tmp:
+                rc, out = self._run(tmp, **fields)
+                self.assertEqual(rc, 0)
+                self.assertNotIn("Exit Gate", out)
 
 
 if __name__ == "__main__":

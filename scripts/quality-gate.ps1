@@ -17,6 +17,10 @@ $ErrorActionPreference = "Stop"
 $RepoRoot = Split-Path -Parent $PSScriptRoot
 Set-Location $RepoRoot
 $env:PYTHONPATH = "src"
+# Automation marker: the library refuses to confirm a blind measurement here and in children. Restored in finally.
+$PreviousAutomation = $env:CUPEL_AUTOMATION
+$env:CUPEL_AUTOMATION = "1"
+try {
 
 function Invoke-Gate {
     param(
@@ -55,7 +59,7 @@ Invoke-Gate "G1c - Mypy Static Type Check (src/cupel)" {
 # G2 + G3: Unit tests + Architecture tests + Line & Branch Coverage Ratchet
 Invoke-Gate "G2/G3 - Unit Tests + Architecture Fitness + Coverage Ratchet (Lines >= $MinLineCoverage%, Branches >= $MinBranchCoverage%)" {
     uv run --no-project --python 3.13 --with coverage python -m coverage erase
-    uv run --no-project --python 3.13 --with coverage python -m coverage run --branch --source=src/cupel -m unittest discover -s tests -v
+    uv run --no-project --python 3.13 --with coverage python scripts/guarded_tests.py -- -m coverage run --branch --source=src/cupel -m unittest discover -s tests -v
     if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
     uv run --no-project --python 3.13 --with coverage python -m coverage report -m
@@ -102,3 +106,6 @@ Invoke-Gate "G4 - CUPEL Formal Benchmarks & Spec Validation" {
 Write-Host ""
 Write-Host "ALL QUALITY GATES PASSED (G1-G4)" -ForegroundColor Green
 exit 0
+} finally {
+    $env:CUPEL_AUTOMATION = $PreviousAutomation
+}

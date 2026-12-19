@@ -13,9 +13,12 @@ set itself, not the population of real-world evaluators.
 
 from __future__ import annotations
 
+import io
 import json
 import math
+import os
 import re
+import sys
 from collections.abc import Mapping
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
@@ -266,15 +269,197 @@ def suite_scoring_options(data: dict[str, Any]) -> dict[str, Any]:
     return options
 
 
-def _version_block_reason(raw: Any) -> str:
+def _blind_for_versions(raw: Any) -> list[str] | None:
     if raw is None:
-        return ""
+        return None
     if not isinstance(raw, list) or not raw or not all(isinstance(v, str) and v.strip() for v in raw):
         raise ValueError("Benchmark suite field 'blind_for_l1_versions' must be a non-empty list of strings.")
-    if L1_VERSION in raw:
+    return raw
+
+
+class BlindRunRefused(ValueError):
+    """L1 was not run: the suite awaits its single pre-registered blind run (SPEC-026)."""
+
+
+def _records_current_run(data: dict[str, Any]) -> bool:
+    record = data.get("recorded_first_run")
+    auditor = data.get("static_auditor")
+    run_at = record.get("run_at") if isinstance(record, dict) else None
+    return (
+        isinstance(run_at, str)
+        and bool(run_at.strip())
+        and isinstance(auditor, dict)
+        and auditor.get("version") == f"v{L1_VERSION}"
+    )
+
+
+def awaits_blind_run(data: dict[str, Any]) -> bool:
+    """Whether ``data`` is blind evidence for the running L1 and records no run by it yet.
+
+    A run is recorded when ``recorded_first_run`` is an object with a non-blank ``run_at`` and
+    ``static_auditor.version`` names the running L1. The pre-registration protocol writes ``recorded_first_run`` only
+    after the single run, so a suite frozen with its auditor but not yet run still awaits it. Anything else counts as
+    not recorded.
+    """
+    versions = _blind_for_versions(data.get("blind_for_l1_versions"))
+    if versions is None or L1_VERSION not in versions:
+        return False
+    return not _records_current_run(data)
+
+
+AUTOMATION_ENV_VARS = ("CUPEL_AUTOMATION", "CI")
+
+
+def _automation_marker() -> str | None:
+    """The first automation variable set to any non-blank value, ``"0"`` and ``"false"`` included (GitHub Actions
+    always sets ``CI``)."""
+    return next((name for name in AUTOMATION_ENV_VARS if os.environ.get(name, "").strip()), None)
+
+
+def _original_stdin_is_a_terminal() -> bool:
+    """Whether the standard input this process started with (``sys.__stdin__``) is a terminal.
+
+    ``mock.patch("sys.stdin", ...)`` does not touch it. On Windows it must be a console (``_WindowsConsoleIO``):
+    ``NUL`` reports ``isatty()`` too, and with ``PYTHONLEGACYWINDOWSSTDIO`` a console is opened as a plain file. An
+    unverifiable stream counts as no terminal.
+    """
+    stdin = sys.__stdin__
+    if stdin is None:
+        return False
+    if os.name == "nt":
+        console_io = getattr(io, "_WindowsConsoleIO", None)
+        raw = getattr(getattr(stdin, "buffer", None), "raw", None)
+        return console_io is not None and isinstance(raw, console_io)
+    try:
+        fd = stdin.fileno()
+        return type(fd) is int and os.isatty(fd)
+    except (OSError, ValueError, AttributeError, TypeError):
+        return False
+
+
+def _posix_terminal_answer(prompt: str) -> str | None:
+    try:
+        fd = os.open("/dev/tty", os.O_RDWR | getattr(os, "O_NOCTTY", 0))
+    except OSError:  # no controlling terminal: CI, setsid children, daemons
+        return None
+    with io.TextIOWrapper(
+        io.FileIO(fd, "r+"), encoding="utf-8", errors="replace", line_buffering=True
+    ) as tty:
+        tty.write(prompt)
+        tty.flush()
+        return tty.readline()
+
+
+def _windows_terminal_answer(prompt: str) -> str | None:
+    try:
+        conin = open("CONIN$", encoding="utf-8", errors="replace")  # noqa: SIM115 - closed below
+    except OSError:  # no console attached: detached children, services
+        return None
+    with conin:
+        try:
+            with open("CONOUT$", "w", encoding="utf-8", errors="replace") as conout:
+                conout.write(prompt)
+                conout.flush()
+        except OSError:
+            return None
+        return conin.readline()
+
+
+def _terminal_answer(prompt: str) -> str | None:
+    """The line typed at this process's terminal after ``prompt``, or None when it has none.
+
+    Two conditions, both on the process rather than on Python objects a test can replace: the standard input it
+    started with is a terminal (so a run with stdin from a pipe, a file or ``DEVNULL`` is refused), and the answer is
+    read from the terminal device itself (``/dev/tty`` on POSIX, ``CONIN$`` on Windows, as ``getpass`` does), never
+    from ``sys.stdin``. Tests replace this function, and only ``tests/test_blind_run_guard.py`` may
+    (``tests/suite_policy.py`` enforces it).
+    """
+    if not _original_stdin_is_a_terminal():
+        return None
+    return _windows_terminal_answer(prompt) if os.name == "nt" else _posix_terminal_answer(prompt)
+
+
+def _confirm_by_hand(suite_name: str) -> None:
+    """Require the suite name typed at this process's terminal.
+
+    An environment can lose a marker (a child started with a clean environment has no ``CI``), so the absence of
+    automation never authorizes a blind run; interactive input at the terminal is the positive condition. A process
+    whose standard input is not a terminal, or that has none (CI, the guarded test runner's child, a child started
+    with ``start_new_session=True`` or ``DETACHED_PROCESS``), is refused without a prompt. A child that shares a
+    person's terminal and its standard input is asked there and waits for them. This shows interactive input, not who
+    typed it: a program driving a pseudo-terminal or injecting console input can answer, which is deliberate evasion
+    (out of scope).
+    """
+    prompt = f"Type the suite name to spend the single blind run of {suite_name!r} under L1 {L1_VERSION}: "
+    typed = _terminal_answer(prompt)
+    if typed is None:
+        raise BlindRunRefused(
+            f"the blind run of suite {suite_name!r} needs a person at a terminal: this process's standard input is "
+            f"not one, or the terminal cannot be opened (on Windows: a console, without PYTHONLEGACYWINDOWSSTDIO; "
+            f"Git Bash's mintty is not a console); L1 was not run"
+        )
+    if typed.rstrip("\r\n") != suite_name:
+        raise BlindRunRefused(f"the typed name does not match suite {suite_name!r}; L1 was not run")
+
+
+def _announce_blind_run(suite_name: str) -> None:
+    print(
+        f"Blind run of suite {suite_name!r} under L1 {L1_VERSION}: explicitly confirmed with --blind-run and the "
+        f"typed name; L1 runs now. From here the suite counts as measured even if this run fails or is interrupted: "
+        f"do not retry it as untouched. CUPEL verifies neither the pre-registration nor that this is the only run: "
+        f"check both, then record recorded_first_run and static_auditor in the suite and add it to recorded_in in "
+        f"corpus/l1-versions.json.",
+        file=sys.stderr,
+        flush=True,
+    )
+
+
+def check_blind_run(data: dict[str, Any], *, suite_name: object, blind_run: str | None) -> None:
+    """Refuse to run L1 on a suite that awaits its blind run, unless a person confirms that run.
+
+    ``blind_run`` must name the suite, and then the name must be typed at the process's terminal (``_confirm_by_hand``).
+    This is a confirmation for the one pre-registered run, not authentication. Passing ``blind_run`` for a suite
+    that does not await a blind run is refused too, so scripts cannot pass it by habit. With any of
+    ``AUTOMATION_ENV_VARS`` set (CI, the guarded test runner, the local quality gate) every confirmation is refused
+    before any prompt. A suite that awaits its run must have a usable name (a non-blank string without surrounding
+    spaces) to be confirmed at all. An accepted confirmation is announced on stderr before any side effect.
+    """
+    if blind_run is not None and not isinstance(blind_run, str):
+        raise TypeError("blind_run must be the suite name (str) or None.")
+    marker = _automation_marker()
+    if blind_run is not None and marker is not None:
+        raise BlindRunRefused(
+            f"--blind-run is refused under automation ({marker} is set): a blind run is a deliberate, "
+            f"pre-registered measurement run by hand, never by CI, the test runner or the quality gate"
+        )
+    if not awaits_blind_run(data):
+        if blind_run is not None:
+            raise BlindRunRefused(
+                f"suite {suite_name!r} does not await a blind run under L1 {L1_VERSION}; drop --blind-run"
+            )
+        return
+    if not isinstance(suite_name, str) or not suite_name or suite_name.strip() != suite_name:
+        raise BlindRunRefused(
+            f"suite awaits its single pre-registered blind run for L1 {L1_VERSION}, but its suite_name "
+            f"{suite_name!r} is not a non-blank string without surrounding whitespace, so it cannot be confirmed; "
+            f"L1 was not run"
+        )
+    if blind_run != suite_name:
+        got = "" if blind_run is None else f" Got --blind-run {blind_run!r}."
+        raise BlindRunRefused(
+            f"suite {suite_name!r} awaits its single pre-registered blind run for L1 {L1_VERSION}, so L1 was not "
+            f"run. Only that run may pass --blind-run {suite_name} (library: blind_run={suite_name!r}).{got}"
+        )
+    _confirm_by_hand(suite_name)
+    _announce_blind_run(suite_name)
+
+
+def _version_block_reason(raw: Any) -> str:
+    versions = _blind_for_versions(raw)
+    if versions is None or L1_VERSION in versions:
         return ""
     return (
-        f"suite is blind evidence only for L1 {', '.join(raw)}; it was used to develop a later auditor, "
+        f"suite is blind evidence only for L1 {', '.join(versions)}; it was used to develop a later auditor, "
         f"so it is not evidence for L1 {L1_VERSION}"
     )
 
@@ -606,6 +791,7 @@ def evaluate_benchmark(
     suite_path: str | Path,
     *,
     min_severity: Severity = Severity.MEDIUM,
+    blind_run: str | None = None,
 ) -> ConfusionMetrics:
     p = Path(suite_path)
     data = json.loads(p.read_text(encoding="utf-8"))
@@ -614,6 +800,7 @@ def evaluate_benchmark(
     suite_name = data.get("suite_name", p.stem)
     split = data.get("split", "unknown")
     options = suite_scoring_options(data)
+    check_blind_run(data, suite_name=suite_name, blind_run=blind_run)
     base_dir = p.parent.resolve()
 
     evaluated: list[tuple[dict[str, Any], AuditReport]] = []
